@@ -49,6 +49,7 @@ public sealed record DictionaryEntry(
     string Headword,
     string PartOfSpeech,
     int? Homograph,
+    string Section,
     IReadOnlyList<string> Labels,
     IReadOnlyList<DictionaryPronunciation> Pronunciations,
     IReadOnlyList<string> QuickDefinitions,
@@ -66,8 +67,7 @@ public sealed record DictionaryEntry(
     IReadOnlyList<string> CrossReferences,
     IReadOnlyList<DictionaryQuote> Quotes,
     DictionaryArtwork? Artwork,
-    IReadOnlyList<DictionaryTable> Tables,
-    IReadOnlyList<DictionaryParagraph> WordHistory);
+    IReadOnlyList<DictionaryTable> Tables);
 
 public sealed record DictionaryLookupResponse(
     IReadOnlyList<DictionaryEntry> Entries,
