@@ -1,5 +1,6 @@
 using System;
 using System.Diagnostics;
+using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading.Tasks;
@@ -10,6 +11,8 @@ using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.Wpf;
 using WinLens.Native;
 using WinLens.Services.Dictionary;
 using DRectangle = System.Drawing.Rectangle;
@@ -41,7 +44,12 @@ public sealed class DictionaryLookupWindow : Window
     private readonly TextBlock _thesaurusStatus;
     private readonly TextBlock _longmanStatus;
     private readonly TextBlock _longmanUrl;
+    private readonly WebView2CompositionControl _merriamWebView;
+    private readonly TextBox _webAddressBox;
+    private readonly TextBlock _webStatus;
     private readonly Button _pinButton;
+    private bool _merriamWebViewReady;
+    private bool _merriamWebViewInitializing;
     private bool _pinned = true;
 
     public DictionaryLookupWindow(
@@ -55,6 +63,31 @@ public sealed class DictionaryLookupWindow : Window
         _anchor = anchor;
         _apiKey = merriamWebsterApiKey;
         _thesaurusKey = merriamWebsterThesaurusApiKey;
+        _merriamWebView = new WebView2CompositionControl
+        {
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            VerticalAlignment = VerticalAlignment.Stretch
+        };
+        _webAddressBox = new TextBox
+        {
+            Text = BuildMerriamWebsterUrl(),
+            MinWidth = 170,
+            Width = 290,
+            Height = 30,
+            Padding = new Thickness(7, 4, 7, 4),
+            VerticalContentAlignment = VerticalAlignment.Center,
+            Foreground = MainText,
+            Background = new SolidColorBrush(Color.FromRgb(43, 49, 62)),
+            BorderBrush = new SolidColorBrush(Color.FromRgb(82, 91, 108))
+        };
+        _webStatus = new TextBlock
+        {
+            Text = "选择“韦氏官网”标签后，将在这里加载 Merriam-Webster 官方页面。",
+            Foreground = Muted,
+            FontSize = 10,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(4, 5, 4, 0)
+        };
 
         Title = $"Dictionary — {_term}";
         Width = 640;
@@ -185,7 +218,7 @@ public sealed class DictionaryLookupWindow : Window
         _resultPanel = new StackPanel();
         mwContent.Children.Add(_resultPanel);
 
-        var mwTab = new TabItem { Header = "Merriam-Webster" };
+        var mwTab = new TabItem { Header = "韦氏词典" };
         mwTab.Content = new ScrollViewer
         {
             Content = mwContent,
@@ -216,7 +249,7 @@ public sealed class DictionaryLookupWindow : Window
         _thesaurusPanel = new StackPanel();
         thesaurusContent.Children.Add(_thesaurusPanel);
 
-        var thesaurusTab = new TabItem { Header = "Thesaurus" };
+        var thesaurusTab = new TabItem { Header = "韦氏同义" };
         thesaurusTab.Content = new ScrollViewer
         {
             Content = thesaurusContent,
@@ -224,6 +257,68 @@ public sealed class DictionaryLookupWindow : Window
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
         };
         tabs.Items.Add(thesaurusTab);
+
+        // Direct, user-initiated browsing of the official Merriam-Webster page.
+        // The page is rendered by WebView2; WinLens does not scrape or cache its content.
+        var websiteLayout = new DockPanel { LastChildFill = true, Margin = new Thickness(6) };
+        var websiteToolbar = new WrapPanel { Margin = new Thickness(0, 0, 0, 6) };
+
+        var back = MakeButton("←", 38);
+        back.ToolTip = "Back";
+        back.Click += (_, _) =>
+        {
+            if (_merriamWebView.CoreWebView2?.CanGoBack == true)
+                _merriamWebView.CoreWebView2.GoBack();
+        };
+        websiteToolbar.Children.Add(back);
+
+        var forward = MakeButton("→", 38);
+        forward.ToolTip = "Forward";
+        forward.Click += (_, _) =>
+        {
+            if (_merriamWebView.CoreWebView2?.CanGoForward == true)
+                _merriamWebView.CoreWebView2.GoForward();
+        };
+        websiteToolbar.Children.Add(forward);
+
+        var reload = MakeButton("刷新", 48);
+        reload.Click += (_, _) => _merriamWebView.CoreWebView2?.Reload();
+        websiteToolbar.Children.Add(reload);
+
+        websiteToolbar.Children.Add(_webAddressBox);
+
+        var go = MakeButton("转到", 48);
+        go.Click += (_, _) => NavigateMerriamAddressBox();
+        websiteToolbar.Children.Add(go);
+
+        _webAddressBox.KeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Enter)
+            {
+                e.Handled = true;
+                NavigateMerriamAddressBox();
+            }
+        };
+
+        var openExternal = MakeButton("外部打开", 72);
+        openExternal.Click += (_, _) => OpenUrl(
+            _merriamWebView.CoreWebView2?.Source ?? BuildMerriamWebsterUrl());
+        websiteToolbar.Children.Add(openExternal);
+
+        DockPanel.SetDock(websiteToolbar, Dock.Top);
+        websiteLayout.Children.Add(websiteToolbar);
+
+        DockPanel.SetDock(_webStatus, Dock.Bottom);
+        websiteLayout.Children.Add(_webStatus);
+        websiteLayout.Children.Add(_merriamWebView);
+
+        var merriamWebsiteTab = new TabItem
+        {
+            Header = "韦氏官网",
+            Content = websiteLayout
+        };
+        merriamWebsiteTab.Selected += async (_, _) => await EnsureMerriamWebViewAsync();
+        tabs.Items.Add(merriamWebsiteTab);
 
         var longmanContent = new StackPanel { Margin = new Thickness(18), VerticalAlignment = VerticalAlignment.Top };
         longmanContent.Children.Add(new TextBlock
@@ -268,7 +363,7 @@ public sealed class DictionaryLookupWindow : Window
             Margin = new Thickness(0, 18, 0, 0)
         });
 
-        var longmanTab = new TabItem { Header = "朗曼" };
+        var longmanTab = new TabItem { Header = "朗曼官网" };
         longmanTab.Content = new ScrollViewer
         {
             Content = longmanContent,
@@ -305,6 +400,92 @@ public sealed class DictionaryLookupWindow : Window
                 Close();
             }
         };
+        Closed += (_, _) =>
+        {
+            try { _merriamWebView.Dispose(); }
+            catch { /* WebView2 may never have been initialized. */ }
+        };
+    }
+
+    private string BuildMerriamWebsterUrl() =>
+        "https://www.merriam-webster.com/dictionary/" + Uri.EscapeDataString(_term);
+
+    private async Task EnsureMerriamWebViewAsync()
+    {
+        if (_merriamWebViewReady || _merriamWebViewInitializing)
+            return;
+
+        _merriamWebViewInitializing = true;
+        _webStatus.Text = "正在初始化 Microsoft Edge WebView2…";
+
+        try
+        {
+            string userDataFolder = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "WinLens",
+                "WebView2");
+            Directory.CreateDirectory(userDataFolder);
+
+            var environment = await CoreWebView2Environment.CreateAsync(
+                userDataFolder: userDataFolder);
+            await _merriamWebView.EnsureCoreWebView2Async(environment);
+
+            var core = _merriamWebView.CoreWebView2;
+            core.Settings.AreDevToolsEnabled = false;
+            core.Settings.AreDefaultContextMenusEnabled = true;
+            core.NewWindowRequested += (_, e) =>
+            {
+                // Keep ordinary site navigation in this official-site tab.
+                e.Handled = true;
+                core.Navigate(e.Uri);
+            };
+            core.SourceChanged += (_, _) =>
+            {
+                Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    _webAddressBox.Text = core.Source;
+                }));
+            };
+
+            _merriamWebView.NavigationStarting += (_, _) =>
+                _webStatus.Text = "正在加载韦氏官网…";
+            _merriamWebView.NavigationCompleted += (_, e) =>
+            {
+                _webStatus.Text = e.IsSuccess
+                    ? "韦氏官网 · " + (core.DocumentTitle ?? core.Source)
+                    : "网页加载失败：" + e.WebErrorStatus +
+                      "。可检查网络，或点击“外部打开”使用系统浏览器。";
+            };
+
+            core.Navigate(BuildMerriamWebsterUrl());
+            _merriamWebViewReady = true;
+        }
+        catch (Exception ex)
+        {
+            _webStatus.Text =
+                "内置浏览器初始化失败。请安装 Microsoft Edge WebView2 Runtime，" +
+                "或点击“外部打开”。详细信息：" + ex.Message;
+        }
+        finally
+        {
+            _merriamWebViewInitializing = false;
+        }
+    }
+
+    private void NavigateMerriamAddressBox()
+    {
+        if (_merriamWebView.CoreWebView2 is null)
+            return;
+
+        string address = _webAddressBox.Text.Trim();
+        if (!Uri.TryCreate(address, UriKind.Absolute, out var uri) ||
+            (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+        {
+            _webStatus.Text = "请输入以 http:// 或 https:// 开头的有效网址。";
+            return;
+        }
+
+        _merriamWebView.CoreWebView2.Navigate(uri.AbsoluteUri);
     }
 
     public async Task LoadEntryAsync()
