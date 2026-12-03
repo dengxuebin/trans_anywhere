@@ -66,6 +66,52 @@ public sealed class UiAutomationSelectionCapture
         }
     }
 
+    /// <summary>
+    /// Reads the selection from the specific TextPattern provider that raised a
+    /// TextSelectionChanged event. This avoids relying on whichever control happens
+    /// to be focused after the user finishes dragging a selection.
+    /// </summary>
+    public async Task<SelectionCaptureResult?> TryCaptureFromElementAsync(
+        AutomationElement element,
+        CancellationToken cancellationToken = default)
+    {
+        if (element is null)
+            return null;
+
+        var work = Task.Run(() =>
+        {
+            try
+            {
+                int processId = element.Current.ProcessId;
+                if (processId == Environment.ProcessId)
+                    return null;
+
+                return TryReadTextSelection(element, processId);
+            }
+            catch (Exception ex) when (IsRecoverableAutomationException(ex))
+            {
+                return null;
+            }
+        }, CancellationToken.None);
+
+        try
+        {
+            return await work.WaitAsync(_timeout, cancellationToken).ConfigureAwait(false);
+        }
+        catch (TimeoutException)
+        {
+            return null;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex) when (IsRecoverableAutomationException(ex))
+        {
+            return null;
+        }
+    }
+
     private SelectionCaptureResult? TryCaptureCore()
     {
         AutomationElement? focused;
