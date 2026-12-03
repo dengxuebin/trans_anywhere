@@ -17,14 +17,18 @@ using DRectangle = System.Drawing.Rectangle;
 namespace WinLens.Views;
 
 /// <summary>
-/// Compact lookup window with the licensed Merriam-Webster API result and a
-/// direct hand-off to the official Longman online dictionary. Longman content
-/// is not scraped or copied into the application.
+/// Dictionary popup showing the structured content supplied by Merriam-Webster's
+/// Collegiate Dictionary API, with a direct hand-off to the official Longman site.
+/// Longman content is not scraped or copied into the application.
 /// </summary>
 public sealed class DictionaryLookupWindow : Window
 {
     private const string MerriamWebsterLogoUrl =
         "https://dictionaryapi.com/images/info/branding-guidelines/MWLogo_LightBG_120x120_2x.png";
+
+    private static readonly Brush MainText = new SolidColorBrush(Color.FromRgb(231, 235, 243));
+    private static readonly Brush Muted = new SolidColorBrush(Color.FromRgb(164, 177, 198));
+    private static readonly Brush Accent = new SolidColorBrush(Color.FromRgb(171, 191, 221));
 
     private readonly string _term;
     private readonly string? _apiKey;
@@ -43,11 +47,11 @@ public sealed class DictionaryLookupWindow : Window
         _apiKey = merriamWebsterApiKey;
 
         Title = $"Dictionary — {_term}";
-        Width = 580;
-        Height = 520;
-        MinWidth = 420;
-        MinHeight = 340;
-        MaxHeight = 760;
+        Width = 640;
+        Height = 650;
+        MinWidth = 460;
+        MinHeight = 360;
+        MaxHeight = 860;
         WindowStartupLocation = WindowStartupLocation.Manual;
         WindowStyle = WindowStyle.None;
         ResizeMode = ResizeMode.CanResizeWithGrip;
@@ -140,9 +144,9 @@ public sealed class DictionaryLookupWindow : Window
         });
         brandText.Children.Add(new TextBlock
         {
-            Text = "Definitions and audio pronunciations from the official API",
+            Text = "Full dictionary entry from the official API",
             FontSize = 11,
-            Foreground = new SolidColorBrush(Color.FromRgb(168, 178, 195)),
+            Foreground = Muted,
             TextWrapping = TextWrapping.Wrap
         });
         brandRow.Children.Add(brandText);
@@ -205,7 +209,7 @@ public sealed class DictionaryLookupWindow : Window
 
         longmanContent.Children.Add(new TextBlock
         {
-            Text = "Note: Pearson does not publish a public third-party Longman dictionary API in its developer materials. WinLens therefore opens the official entry and does not scrape or redistribute Longman definitions. In-app Longman definitions would require a licensed data feed or written permission.",
+            Text = "Note: This version opens the official online entry and does not scrape or redistribute Longman's dictionary text. Displaying Longman definitions inside WinLens would require a Pearson-authorized data feed or written permission.",
             FontSize = 11,
             Foreground = new SolidColorBrush(Color.FromRgb(158, 169, 187)),
             TextWrapping = TextWrapping.Wrap,
@@ -301,7 +305,7 @@ public sealed class DictionaryLookupWindow : Window
                 ? "No exact entry was found. Did you mean:"
                 : "No entry was found for this selection.";
 
-            foreach (var suggestion in result.Suggestions.Take(8))
+            foreach (var suggestion in result.Suggestions.Take(10))
             {
                 var button = MakeButton(suggestion, Math.Min(260, Math.Max(90, suggestion.Length * 9)));
                 button.HorizontalAlignment = HorizontalAlignment.Left;
@@ -309,10 +313,10 @@ public sealed class DictionaryLookupWindow : Window
                 button.Click += async (_, _) =>
                 {
                     _resultPanel.Children.Clear();
-                    var replacement = new MerriamWebsterDictionaryProvider();
                     try
                     {
                         _status.Text = $"Looking up {suggestion}…";
+                        var replacement = new MerriamWebsterDictionaryProvider();
                         RenderResult(await replacement.LookupAsync(suggestion, _apiKey!));
                     }
                     catch (Exception ex)
@@ -325,94 +329,282 @@ public sealed class DictionaryLookupWindow : Window
             return;
         }
 
-        _status.Text = $"Found {result.Entries.Count} dictionary entr{(result.Entries.Count == 1 ? "y" : "ies")}.";
-
-        int entryIndex = 0;
+        _status.Text = $"Found {result.Entries.Count} Merriam-Webster entr{(result.Entries.Count == 1 ? "y" : "ies")}.";
         foreach (var entry in result.Entries)
-        {
-            var card = new Border
-            {
-                Background = new SolidColorBrush(Color.FromRgb(43, 49, 62)),
-                BorderBrush = new SolidColorBrush(Color.FromRgb(68, 78, 94)),
-                BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(8),
-                Padding = new Thickness(12),
-                Margin = new Thickness(0, 0, 0, 10)
-            };
-            var body = new StackPanel();
-            var heading = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
-            heading.Children.Add(new TextBlock
-            {
-                Text = entry.Headword,
-                FontSize = 20,
-                FontWeight = FontWeights.SemiBold,
-                Foreground = Brushes.White,
-                Margin = new Thickness(0, 0, 10, 0)
-            });
-            if (!string.IsNullOrWhiteSpace(entry.PartOfSpeech))
-                heading.Children.Add(MutedText(entry.PartOfSpeech, 12));
-            body.Children.Add(heading);
-
-            if (!string.IsNullOrWhiteSpace(entry.Pronunciation))
-            {
-                var pronunciation = new WrapPanel { Margin = new Thickness(0, 5, 0, 8) };
-                pronunciation.Children.Add(MutedText("/" + entry.Pronunciation + "/", 13));
-                if (!string.IsNullOrWhiteSpace(entry.AudioUrl))
-                {
-                    var audio = MakeButton("Play audio", 80);
-                    audio.Height = 25;
-                    audio.Margin = new Thickness(10, 0, 0, 0);
-                    audio.Click += (_, _) => OpenUrl(entry.AudioUrl!);
-                    pronunciation.Children.Add(audio);
-                }
-                body.Children.Add(pronunciation);
-            }
-
-            int definitionIndex = 0;
-            foreach (var definition in entry.Definitions)
-            {
-                definitionIndex++;
-                var def = new TextBlock
-                {
-                    Text = $"{definitionIndex}. {definition}",
-                    Foreground = new SolidColorBrush(Color.FromRgb(231, 235, 243)),
-                    FontSize = 13,
-                    TextWrapping = TextWrapping.Wrap,
-                    Margin = new Thickness(0, 3, 0, 3)
-                };
-                body.Children.Add(def);
-            }
-
-            if (entry.Examples.Count > 0)
-            {
-                body.Children.Add(new TextBlock
-                {
-                    Text = "Examples",
-                    FontWeight = FontWeights.SemiBold,
-                    Foreground = new SolidColorBrush(Color.FromRgb(171, 191, 221)),
-                    Margin = new Thickness(0, 10, 0, 3)
-                });
-                foreach (var example in entry.Examples)
-                {
-                    body.Children.Add(new TextBlock
-                    {
-                        Text = "“" + example + "”",
-                        FontSize = 12,
-                        FontStyle = FontStyles.Italic,
-                        Foreground = new SolidColorBrush(Color.FromRgb(200, 207, 220)),
-                        TextWrapping = TextWrapping.Wrap,
-                        Margin = new Thickness(0, 2, 0, 2)
-                    });
-                }
-            }
-
-            card.Child = body;
-            _resultPanel.Children.Add(card);
-            entryIndex++;
-        }
+            _resultPanel.Children.Add(RenderEntry(entry));
 
         _status.Text += "  Source: Merriam-Webster's Collegiate® Dictionary.";
     }
+
+    private UIElement RenderEntry(DictionaryEntry entry)
+    {
+        var card = new Border
+        {
+            Background = new SolidColorBrush(Color.FromRgb(43, 49, 62)),
+            BorderBrush = new SolidColorBrush(Color.FromRgb(68, 78, 94)),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(12),
+            Margin = new Thickness(0, 0, 0, 10)
+        };
+        var body = new StackPanel();
+
+        var heading = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
+        heading.Children.Add(new TextBlock
+        {
+            Text = entry.Headword,
+            FontSize = 20,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = Brushes.White,
+            Margin = new Thickness(0, 0, 10, 0)
+        });
+        if (entry.Homograph is int homograph)
+            heading.Children.Add(MutedText(homograph.ToString(), 11));
+        if (!string.IsNullOrWhiteSpace(entry.PartOfSpeech))
+            heading.Children.Add(MutedText(entry.PartOfSpeech, 12));
+        body.Children.Add(heading);
+
+        AddLabelLine(body, entry.Labels);
+
+        if (entry.Pronunciations.Count > 0)
+        {
+            var pronunciationRow = new WrapPanel { Margin = new Thickness(0, 6, 0, 8) };
+            foreach (var pronunciation in entry.Pronunciations)
+            {
+                var label = string.IsNullOrWhiteSpace(pronunciation.Respelling)
+                    ? pronunciation.Label ?? ""
+                    : "/" + pronunciation.Respelling + "/";
+                if (!string.IsNullOrWhiteSpace(label))
+                    pronunciationRow.Children.Add(MutedText(label, 12));
+
+                if (!string.IsNullOrWhiteSpace(pronunciation.AudioUrl))
+                {
+                    var audio = MakeButton("Play audio", 78);
+                    audio.Height = 25;
+                    audio.Margin = new Thickness(6, 0, 10, 0);
+                    audio.Click += (_, _) => OpenUrl(pronunciation.AudioUrl!);
+                    pronunciationRow.Children.Add(audio);
+                }
+            }
+            body.Children.Add(pronunciationRow);
+        }
+
+        AddWordForms(body, "Variants", entry.Variants);
+        AddWordForms(body, "Inflections", entry.Inflections);
+        AddWordForms(body, "Related forms", entry.RelatedForms);
+
+        if (entry.Senses.Count > 0)
+        {
+            AddSectionHeading(body, "Definitions");
+            foreach (var sense in entry.Senses)
+                RenderSense(body, sense, 0);
+        }
+
+        if (entry.Phrases.Count > 0)
+        {
+            AddSectionHeading(body, "Phrases and phrasal expressions");
+            foreach (var phrase in entry.Phrases)
+            {
+                var phraseHeading = new WrapPanel { Margin = new Thickness(0, 5, 0, 2) };
+                phraseHeading.Children.Add(new TextBlock
+                {
+                    Text = "— " + phrase.Phrase,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = Brushes.White,
+                    TextWrapping = TextWrapping.Wrap
+                });
+                if (!string.IsNullOrWhiteSpace(phrase.PartOfSpeech))
+                    phraseHeading.Children.Add(MutedText("  " + phrase.PartOfSpeech, 11));
+                body.Children.Add(phraseHeading);
+
+                foreach (var sense in phrase.Senses)
+                    RenderSense(body, sense, 1);
+            }
+        }
+
+        if (entry.SupplementalExamples.Count > 0)
+        {
+            AddSectionHeading(body, "Additional examples");
+            foreach (var example in entry.SupplementalExamples)
+                body.Children.Add(ExampleText(example));
+        }
+
+        RenderParagraphs(body, "Usage notes", entry.UsageNotes);
+        RenderParagraphs(body, "Synonym discussions", entry.SynonymNotes);
+
+        if (!string.IsNullOrWhiteSpace(entry.Etymology))
+            AddSimpleSection(body, "Word origin", entry.Etymology);
+
+        if (!string.IsNullOrWhiteSpace(entry.FirstKnownUse))
+            AddSimpleSection(body, "First known use", entry.FirstKnownUse);
+
+        if (entry.CrossReferences.Count > 0)
+            AddSimpleSection(body, "See also", string.Join("; ", entry.CrossReferences));
+
+        if (entry.Stems.Count > 0)
+        {
+            var visibleStems = entry.Stems.Take(18).ToArray();
+            AddSimpleSection(body, "Search forms", string.Join(", ", visibleStems) +
+                (entry.Stems.Count > visibleStems.Length ? " …" : ""));
+        }
+
+        card.Child = body;
+        return card;
+    }
+
+    private static void RenderSense(StackPanel body, DictionarySense sense, int depth)
+    {
+        var indent = new Thickness(10 + depth * 14, 2, 0, 3);
+        var top = new WrapPanel { Margin = indent };
+
+        if (!string.IsNullOrWhiteSpace(sense.Number))
+            top.Children.Add(new TextBlock
+            {
+                Text = sense.Number + ".",
+                FontWeight = FontWeights.SemiBold,
+                Foreground = Accent,
+                Margin = new Thickness(0, 0, 6, 0)
+            });
+
+        if (!string.IsNullOrWhiteSpace(sense.Divider))
+            top.Children.Add(MutedText(sense.Divider, 11));
+
+        if (sense.Labels.Count > 0)
+            top.Children.Add(MutedText("  [" + string.Join(", ", sense.Labels) + "]", 10));
+
+        if (top.Children.Count > 0)
+            body.Children.Add(top);
+
+        if (!string.IsNullOrWhiteSpace(sense.Definition))
+            body.Children.Add(new TextBlock
+            {
+                Text = sense.Definition,
+                Foreground = MainText,
+                FontSize = 13,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(10 + depth * 14, 0, 0, 4)
+            });
+
+        foreach (var example in sense.Examples)
+            body.Children.Add(ExampleText(example, 22 + depth * 14));
+
+        foreach (var note in sense.UsageNotes)
+            body.Children.Add(new TextBlock
+            {
+                Text = "Usage: " + note,
+                Foreground = Muted,
+                FontSize = 11,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(22 + depth * 14, 1, 0, 3)
+            });
+
+        foreach (var subSense in sense.SubSenses)
+            RenderSense(body, subSense, depth + 1);
+    }
+
+    private static void RenderParagraphs(
+        StackPanel body,
+        string sectionTitle,
+        System.Collections.Generic.IReadOnlyList<DictionaryParagraph> paragraphs)
+    {
+        if (paragraphs.Count == 0)
+            return;
+
+        AddSectionHeading(body, sectionTitle);
+        foreach (var paragraph in paragraphs)
+        {
+            if (!string.IsNullOrWhiteSpace(paragraph.Heading))
+                body.Children.Add(new TextBlock
+                {
+                    Text = paragraph.Heading,
+                    Foreground = Accent,
+                    FontWeight = FontWeights.SemiBold,
+                    FontSize = 12,
+                    TextWrapping = TextWrapping.Wrap,
+                    Margin = new Thickness(0, 5, 0, 3)
+                });
+
+            if (!string.IsNullOrWhiteSpace(paragraph.Text))
+                body.Children.Add(new TextBlock
+                {
+                    Text = paragraph.Text,
+                    Foreground = MainText,
+                    FontSize = 12,
+                    TextWrapping = TextWrapping.Wrap,
+                    Margin = new Thickness(0, 0, 0, 3)
+                });
+
+            foreach (var example in paragraph.Examples)
+                body.Children.Add(ExampleText(example));
+        }
+    }
+
+    private static void AddWordForms(
+        StackPanel body,
+        string heading,
+        System.Collections.Generic.IReadOnlyList<DictionaryWordForm> forms)
+    {
+        if (forms.Count == 0)
+            return;
+
+        var row = new WrapPanel { Margin = new Thickness(0, 2, 0, 4) };
+        row.Children.Add(MutedText(heading + ": ", 11));
+        foreach (var form in forms)
+        {
+            var label = string.IsNullOrWhiteSpace(form.Label) ? "" : " (" + form.Label + ")";
+            row.Children.Add(MutedText(form.Word + label + "   ", 11));
+        }
+        body.Children.Add(row);
+    }
+
+    private static void AddLabelLine(StackPanel body, System.Collections.Generic.IReadOnlyList<string> labels)
+    {
+        if (labels.Count == 0)
+            return;
+
+        body.Children.Add(new TextBlock
+        {
+            Text = string.Join(" · ", labels),
+            Foreground = Muted,
+            FontSize = 11,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 2, 0, 4)
+        });
+    }
+
+    private static void AddSectionHeading(StackPanel body, string heading)
+    {
+        body.Children.Add(new TextBlock
+        {
+            Text = heading,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = Accent,
+            FontSize = 12,
+            Margin = new Thickness(0, 11, 0, 5)
+        });
+    }
+
+    private static void AddSimpleSection(StackPanel body, string heading, string text)
+    {
+        AddSectionHeading(body, heading);
+        body.Children.Add(new TextBlock
+        {
+            Text = text,
+            Foreground = MainText,
+            FontSize = 12,
+            TextWrapping = TextWrapping.Wrap
+        });
+    }
+
+    private static TextBlock ExampleText(string example, double left = 14) => new()
+    {
+        Text = "“" + example + "”",
+        FontSize = 11,
+        FontStyle = FontStyles.Italic,
+        Foreground = Muted,
+        TextWrapping = TextWrapping.Wrap,
+        Margin = new Thickness(left, 1, 0, 4)
+    };
 
     private string BuildLongmanUrl()
     {
@@ -424,8 +616,9 @@ public sealed class DictionaryLookupWindow : Window
     {
         Text = text,
         FontSize = size,
-        Foreground = new SolidColorBrush(Color.FromRgb(164, 177, 198)),
-        VerticalAlignment = VerticalAlignment.Center
+        Foreground = Muted,
+        VerticalAlignment = VerticalAlignment.Center,
+        TextWrapping = TextWrapping.Wrap
     };
 
     private static Button MakeButton(string text, double width) => new()
