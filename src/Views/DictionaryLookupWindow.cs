@@ -214,13 +214,15 @@ public sealed class DictionaryLookupWindow : Window
         };
         mwContent.Children.Add(_status);
 
-        // Surface thesaurus synonyms in the dictionary tab as well, matching the
-        // "Synonyms of ..." section on the official word page.
-        _inlineSynonymsPanel = new StackPanel { Margin = new Thickness(0, 0, 0, 8) };
-        mwContent.Children.Add(_inlineSynonymsPanel);
-
+        // Render the dictionary entry cards first. The inline Thesaurus content
+        // belongs immediately after those entries, not above the headword.
         _resultPanel = new StackPanel();
         mwContent.Children.Add(_resultPanel);
+
+        // Keep the official-page-style "Synonyms of ..." sections below the
+        // dictionary results while retaining the separate Thesaurus tab.
+        _inlineSynonymsPanel = new StackPanel { Margin = new Thickness(0, 0, 0, 8) };
+        mwContent.Children.Add(_inlineSynonymsPanel);
 
         var mwTab = new TabItem { Header = "韦氏词典" };
         mwTab.Content = new ScrollViewer
