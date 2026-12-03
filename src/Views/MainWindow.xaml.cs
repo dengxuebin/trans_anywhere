@@ -24,6 +24,7 @@ public partial class MainWindow : Window, IDisposable
     // Esc while the spinner shows; registered only for that moment (see RunTranslateAsync).
     private const int CancelHotkeyId     = 0xB003;
     private const int SelectionHotkeyId  = 0xB004;
+    private const int DictionaryHotkeyId = 0xB005;
 
     private readonly SettingsService _settings = new();
     private readonly OcrService _ocr = new();
@@ -33,8 +34,11 @@ public partial class MainWindow : Window, IDisposable
     private GlobalHotkey? _hotkey;
     private GlobalHotkey? _regionHotkey;
     private GlobalHotkey? _selectionHotkey;
+    private GlobalHotkey? _dictionaryHotkey;
     private SelectionTranslationWindow? _selectionPopup;
+    private DictionaryLookupWindow? _dictionaryPopup;
     private bool _selectionHotkeyLive;
+    private bool _dictionaryHotkeyLive;
     // Whether Windows accepted each shortcut; the tray menu only advertises live ones.
     private bool _hotkeyLive;
     private bool _regionHotkeyLive;
@@ -76,6 +80,9 @@ public partial class MainWindow : Window, IDisposable
         if (!_selectionHotkeyLive)
             Tray.ShowBalloonTip("WinLens", "The selection shortcut Ctrl+Shift+Y is already in use. Use the tray menu instead.", BalloonIcon.Warning);
 
+        if (!_dictionaryHotkeyLive)
+            Tray.ShowBalloonTip("WinLens", "The dictionary shortcut Ctrl+Shift+D is already in use. Use the tray menu instead.", BalloonIcon.Warning);
+
         if (_settings.HotkeysWereReset)
             Tray.ShowBalloonTip("WinLens",
                 "A saved shortcut wasn't valid and was reset to its default.", BalloonIcon.Info);
@@ -116,6 +123,7 @@ public partial class MainWindow : Window, IDisposable
         _hotkey?.Dispose();
         _regionHotkey?.Dispose();
         _selectionHotkey?.Dispose();
+        _dictionaryHotkey?.Dispose();
 
         var s = _settings.Current;
 
@@ -128,12 +136,17 @@ public partial class MainWindow : Window, IDisposable
         _selectionHotkey = new GlobalHotkey(this, SelectionHotkeyId);
         _selectionHotkey.Pressed += OnSelectionHotkey;
 
+        _dictionaryHotkey = new GlobalHotkey(this, DictionaryHotkeyId);
+        _dictionaryHotkey.Pressed += OnDictionaryHotkey;
+
         _hotkeyLive = TryRegister(_hotkey, s.HotkeyModifiers, s.HotkeyKey);
         _regionHotkeyLive = TryRegister(_regionHotkey, s.RegionHotkeyModifiers, s.RegionHotkeyKey);
         // Deliberately distinct from the existing full-screen and region shortcuts.
         // A configurable binding will be added to Settings in a later pass.
         _selectionHotkeyLive = TryRegister(
             _selectionHotkey, HotkeyModifiers.Control | HotkeyModifiers.Shift, Key.Y);
+        _dictionaryHotkeyLive = TryRegister(
+            _dictionaryHotkey, HotkeyModifiers.Control | HotkeyModifiers.Shift, Key.D);
         return (_hotkeyLive, _regionHotkeyLive);
     }
 
@@ -204,12 +217,15 @@ public partial class MainWindow : Window, IDisposable
         _hotkey?.Dispose();
         _regionHotkey?.Dispose();
         _selectionHotkey?.Dispose();
+        _dictionaryHotkey?.Dispose();
         _hotkey = null;
         _regionHotkey = null;
         _selectionHotkey = null;
+        _dictionaryHotkey = null;
         _hotkeyLive = false;
         _regionHotkeyLive = false;
         _selectionHotkeyLive = false;
+        _dictionaryHotkeyLive = false;
     }
 
     private async void OnFullScreenHotkey() => await RunTranslateAsync(regionSelect: false);
@@ -217,6 +233,8 @@ public partial class MainWindow : Window, IDisposable
     private async void OnRegionHotkey() => await RunTranslateAsync(regionSelect: true);
 
     private async void OnSelectionHotkey() => await RunTranslateSelectionAsync();
+
+    private async void OnDictionaryHotkey() => await RunDictionaryLookupAsync();
 
     // ---------------- Entry points ----------------
 
@@ -241,6 +259,7 @@ public partial class MainWindow : Window, IDisposable
         TranslateRegionItem.InputGestureText = _regionHotkeyLive
             ? HotkeyText.Format(s.RegionHotkeyModifiers, s.RegionHotkeyKey) : "";
         TranslateSelectionItem.InputGestureText = _selectionHotkeyLive ? "Ctrl+Shift+Y" : "";
+        LookUpSelectionItem.InputGestureText = _dictionaryHotkeyLive ? "Ctrl+Shift+D" : "";
     }
 
     private async void OnTranslateNow(object sender, RoutedEventArgs e)
@@ -251,6 +270,9 @@ public partial class MainWindow : Window, IDisposable
 
     private async void OnTranslateSelection(object sender, RoutedEventArgs e)
         => await RunTranslateSelectionAsync();
+
+    private async void OnLookUpSelection(object sender, RoutedEventArgs e)
+        => await RunDictionaryLookupAsync();
 
     /// <summary>
     /// Captures the active application's native text selection and sends it through the
@@ -301,6 +323,65 @@ public partial class MainWindow : Window, IDisposable
         catch (Exception ex)
         {
             Tray.ShowBalloonTip("WinLens", $"Selection translation failed: {ex.Message}", BalloonIcon.Error);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    /// <summary>
+    /// Looks up the selected word or short phrase. It uses the same native selection
+    /// and clipboard fallback providers as selection translation.
+    /// </summary>
+    private async Task RunDictionaryLookupAsync()
+    {
+        if (_busy)
+            return;
+
+        _busy = true;
+        try
+        {
+            var selected = await _selectionCapture.TryCaptureAsync();
+            selected ??= await _clipboardSelectionCapture.TryCaptureAsync();
+
+            if (selected is null || string.IsNullOrWhiteSpace(selected.Text))
+            {
+                Tray.ShowBalloonTip(
+                    "WinLens",
+                    "Could not read selected text. Select a word or short phrase and try Ctrl+Shift+D again.",
+                    BalloonIcon.Info);
+                return;
+            }
+
+            string term = selected.Text.Trim();
+            if (term.Length > 100 || term.Any(char.IsControl))
+            {
+                Tray.ShowBalloonTip(
+                    "WinLens",
+                    "Dictionary lookup supports a word or short phrase (up to 100 characters).",
+                    BalloonIcon.Info);
+                return;
+            }
+
+            _dictionaryPopup?.Close();
+            var popup = new DictionaryLookupWindow(
+                term,
+                selected.Bounds,
+                SecretStore.Unprotect(_settings.Current.MerriamWebsterKeyProtected));
+            _dictionaryPopup = popup;
+            popup.Closed += (_, _) =>
+            {
+                if (ReferenceEquals(_dictionaryPopup, popup))
+                    _dictionaryPopup = null;
+            };
+
+            popup.ShowNearSelection();
+            await popup.LoadEntryAsync();
+        }
+        catch (Exception ex)
+        {
+            Tray.ShowBalloonTip("WinLens", $"Dictionary lookup failed: {ex.Message}", BalloonIcon.Error);
         }
         finally
         {
