@@ -51,6 +51,7 @@ public sealed record DictionaryEntry(
     int? Homograph,
     IReadOnlyList<string> Labels,
     IReadOnlyList<DictionaryPronunciation> Pronunciations,
+    IReadOnlyList<string> QuickDefinitions,
     IReadOnlyList<DictionarySense> Senses,
     IReadOnlyList<DictionaryWordForm> Variants,
     IReadOnlyList<DictionaryWordForm> Inflections,
