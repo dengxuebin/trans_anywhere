@@ -221,7 +221,7 @@ public sealed class DictionaryLookupWindow : Window
         var longmanContent = new StackPanel { Margin = new Thickness(18), VerticalAlignment = VerticalAlignment.Top };
         longmanContent.Children.Add(new TextBlock
         {
-            Text = "Longman Dictionary of Contemporary English",
+            Text = "朗曼英语词典（Longman Dictionary of Contemporary English）",
             FontSize = 16,
             FontWeight = FontWeights.SemiBold,
             Foreground = Brushes.White,
@@ -230,7 +230,7 @@ public sealed class DictionaryLookupWindow : Window
         });
         _longmanStatus = new TextBlock
         {
-            Text = "Open the selected headword in Pearson's official Longman online dictionary.",
+            Text = "在默认浏览器中打开 Pearson 朗曼官方在线词典的对应词条。",
             Foreground = new SolidColorBrush(Color.FromRgb(194, 203, 217)),
             TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(0, 0, 0, 12)
@@ -246,7 +246,7 @@ public sealed class DictionaryLookupWindow : Window
         };
         longmanContent.Children.Add(_longmanUrl);
 
-        var openLongman = MakeButton("Open official Longman entry", 200);
+        var openLongman = MakeButton("在浏览器中打开朗曼词条", 210);
         openLongman.Height = 34;
         openLongman.HorizontalAlignment = HorizontalAlignment.Left;
         openLongman.Click += (_, _) => OpenUrl(BuildLongmanUrl());
@@ -254,14 +254,14 @@ public sealed class DictionaryLookupWindow : Window
 
         longmanContent.Children.Add(new TextBlock
         {
-            Text = "Note: This version opens the official online entry and does not scrape or redistribute Longman's dictionary text. Displaying Longman definitions inside WinLens would require a Pearson-authorized data feed or written permission.",
+            Text = "说明：本应用通过默认浏览器打开朗曼官网，不在 WinLens 内嵌入、抓取或复制朗曼网页内容。Pearson 的现行条款限制未经许可的框架嵌入和自动化提取；如需在应用内展示词条，需要事先取得授权。",
             FontSize = 11,
             Foreground = new SolidColorBrush(Color.FromRgb(158, 169, 187)),
             TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(0, 18, 0, 0)
         });
 
-        var longmanTab = new TabItem { Header = "Longman" };
+        var longmanTab = new TabItem { Header = "朗曼" };
         longmanTab.Content = new ScrollViewer
         {
             Content = longmanContent,
