@@ -31,6 +31,20 @@ public sealed record DictionaryParagraph(
     string Text,
     IReadOnlyList<string> Examples);
 
+public sealed record DictionaryQuote(
+    string Text,
+    string? Author,
+    string? Source,
+    string? Date);
+
+public sealed record DictionaryArtwork(
+    string Id,
+    string? Caption);
+
+public sealed record DictionaryTable(
+    string Id,
+    string DisplayName);
+
 public sealed record DictionaryEntry(
     string Headword,
     string PartOfSpeech,
@@ -48,8 +62,45 @@ public sealed record DictionaryEntry(
     IReadOnlyList<string> SupplementalExamples,
     IReadOnlyList<DictionaryParagraph> UsageNotes,
     IReadOnlyList<DictionaryParagraph> SynonymNotes,
-    IReadOnlyList<string> CrossReferences);
+    IReadOnlyList<string> CrossReferences,
+    IReadOnlyList<DictionaryQuote> Quotes,
+    DictionaryArtwork? Artwork,
+    IReadOnlyList<DictionaryTable> Tables,
+    IReadOnlyList<DictionaryParagraph> WordHistory);
 
 public sealed record DictionaryLookupResponse(
     IReadOnlyList<DictionaryEntry> Entries,
+    IReadOnlyList<string> Suggestions);
+
+public sealed record ThesaurusWord(
+    string Word,
+    IReadOnlyList<string> Labels,
+    IReadOnlyList<string> Variants);
+
+public sealed record ThesaurusWordGroup(
+    IReadOnlyList<ThesaurusWord> Words);
+
+public sealed record ThesaurusSense(
+    string Number,
+    string? Divider,
+    string Definition,
+    IReadOnlyList<string> Examples,
+    IReadOnlyList<ThesaurusWordGroup> Synonyms,
+    IReadOnlyList<ThesaurusWordGroup> SimilarWords,
+    IReadOnlyList<ThesaurusWordGroup> RelatedWords,
+    IReadOnlyList<ThesaurusWordGroup> Phrases,
+    IReadOnlyList<ThesaurusWordGroup> NearAntonyms,
+    IReadOnlyList<ThesaurusWordGroup> Antonyms,
+    IReadOnlyList<ThesaurusWordGroup> Opposites,
+    IReadOnlyList<string> SynonymCrossReferences);
+
+public sealed record ThesaurusEntry(
+    string Headword,
+    string PartOfSpeech,
+    IReadOnlyList<ThesaurusSense> Senses,
+    IReadOnlyList<string> AllSynonyms,
+    IReadOnlyList<string> AllAntonyms);
+
+public sealed record ThesaurusLookupResponse(
+    IReadOnlyList<ThesaurusEntry> Entries,
     IReadOnlyList<string> Suggestions);
