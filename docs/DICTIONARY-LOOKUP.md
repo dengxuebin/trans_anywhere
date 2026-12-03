@@ -70,6 +70,19 @@ The API terms currently limit non-commercial use to 1,000 queries per day per AP
 - https://www.dictionaryapi.com/info/terms-of-service
 - https://www.dictionaryapi.com/info/branding-guidelines
 
+## API connection and timeout handling
+
+Dictionary and Thesaurus requests are independent and run in parallel. Each request is allowed up to 30 seconds for the complete response (including the JSON body). A timeout or transient connection failure is retried once with a short delay. A slow Dictionary response does not block the Thesaurus tab.
+
+If a request still times out:
+
+1. Confirm that the computer can access `https://www.dictionaryapi.com` (the API host), not just `www.merriam-webster.com` (the public website).
+2. Temporarily check whether a VPN, corporate proxy, firewall, DNS filter, or security product is blocking `dictionaryapi.com`.
+3. Verify each API key is in the matching field: Collegiate Dictionary key for the dictionary API and Collegiate Thesaurus key for the thesaurus API.
+4. A timeout is a network/response-time problem; an invalid key normally returns an HTTP 401/403 message instead.
+
+The app does not write either key into its logs or expose it in the error text.
+
 ## Longman
 
 The Longman tab opens the selected headword in Pearson's official Longman Dictionary of Contemporary English online service:
