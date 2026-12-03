@@ -28,6 +28,7 @@
                             <Path Style="{StaticResource Icon}" Data="{StaticResource IconRegion}"/>
                         </MenuItem.Icon>
                     </MenuItem>
+                    <MenuItem x:Name="TranslateSelectionItem" Header="Translate selection" Click="OnTranslateSelection"/>
                     <Separator/>
                     <MenuItem Header="Settings" Click="OnOpenSettings">
                         <MenuItem.Icon>
