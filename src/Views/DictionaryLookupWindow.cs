@@ -433,60 +433,14 @@ public sealed class DictionaryLookupWindow : Window
         body.Children.Add(heading);
 
         foreach (var sense in entry.Senses)
-        {
-            var senseHeading = new WrapPanel { Margin = new Thickness(0, 10, 0, 3) };
-            if (!string.IsNullOrWhiteSpace(sense.Number))
-                senseHeading.Children.Add(MutedText(sense.Number + ". ", 12));
-            if (!string.IsNullOrWhiteSpace(sense.Divider))
-                senseHeading.Children.Add(new TextBlock
-                {
-                    Text = "as in " + sense.Divider,
-                    FontWeight = FontWeights.SemiBold,
-                    Foreground = Accent,
-                    TextWrapping = TextWrapping.Wrap
-                });
-            if (senseHeading.Children.Count > 0)
-                body.Children.Add(senseHeading);
+            RenderThesaurusSense(body, sense, 0);
 
-            if (!string.IsNullOrWhiteSpace(sense.Definition))
-                body.Children.Add(new TextBlock
-                {
-                    Text = sense.Definition,
-                    Foreground = MainText,
-                    FontSize = 12,
-                    TextWrapping = TextWrapping.Wrap,
-                    Margin = new Thickness(0, 0, 0, 4)
-                });
-
-            foreach (var example in sense.Examples)
-                body.Children.Add(ExampleText(example));
-
-            AddThesaurusGroups(body, "Synonyms & Similar Words", sense.Synonyms);
-            AddThesaurusGroups(body, "Synonyms & Near Synonyms", sense.SimilarWords);
-            AddThesaurusGroups(body, "Related Words", sense.RelatedWords);
-            AddThesaurusGroups(body, "Synonymous Phrases", sense.Phrases);
-            AddThesaurusGroups(body, "Near Antonyms", sense.NearAntonyms);
-            AddThesaurusGroups(body, "Antonyms", sense.Antonyms);
-            AddThesaurusGroups(body, "Antonyms & Near Antonyms", sense.Opposites);
-
-            if (sense.SynonymCrossReferences.Count > 0)
-                AddSimpleSection(body, "Synonym cross-references",
-                    string.Join(", ", sense.SynonymCrossReferences));
-        }
-
-        bool hasSenseSpecificWords = entry.Senses.Any(sense =>
-            sense.Synonyms.Count > 0 ||
-            sense.SimilarWords.Count > 0 ||
-            sense.RelatedWords.Count > 0 ||
-            sense.Phrases.Count > 0 ||
-            sense.NearAntonyms.Count > 0 ||
-            sense.Antonyms.Count > 0 ||
-            sense.Opposites.Count > 0);
-        if (!hasSenseSpecificWords)
-        {
+        bool hasSenseSynonyms = HasSenseWordGroups(entry.Senses, synonyms: true);
+        bool hasSenseAntonyms = HasSenseWordGroups(entry.Senses, synonyms: false);
+        if (!hasSenseSynonyms)
             AddWordGroups(body, entry.AllSynonyms, "Synonyms (entry index)");
+        if (!hasSenseAntonyms)
             AddWordGroups(body, entry.AllAntonyms, "Antonyms (entry index)");
-        }
 
         var online = MakeButton("Open full online thesaurus entry", 250);
         online.Height = 30;
@@ -498,6 +452,66 @@ public sealed class DictionaryLookupWindow : Window
 
         card.Child = body;
         return card;
+    }
+
+    private static void RenderThesaurusSense(StackPanel body, ThesaurusSense sense, int depth)
+    {
+        var senseHeading = new WrapPanel { Margin = new Thickness(0, 10, 0, 3) };
+        if (!string.IsNullOrWhiteSpace(sense.Number))
+            senseHeading.Children.Add(MutedText(sense.Number + ". ", 12));
+        if (!string.IsNullOrWhiteSpace(sense.Divider))
+            senseHeading.Children.Add(new TextBlock
+            {
+                Text = "as in " + sense.Divider,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = Accent,
+                TextWrapping = TextWrapping.Wrap
+            });
+        if (senseHeading.Children.Count > 0)
+            body.Children.Add(senseHeading);
+
+        if (!string.IsNullOrWhiteSpace(sense.Definition))
+            body.Children.Add(new TextBlock
+            {
+                Text = sense.Definition,
+                Foreground = MainText,
+                FontSize = 12,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 0, 0, 4)
+            });
+
+        foreach (var example in sense.Examples)
+            body.Children.Add(ExampleText(example));
+
+        AddThesaurusGroups(body, "Synonyms & Similar Words", sense.Synonyms);
+        AddThesaurusGroups(body, "Synonyms & Near Synonyms", sense.SimilarWords);
+        AddThesaurusGroups(body, "Related Words", sense.RelatedWords);
+        AddThesaurusGroups(body, "Synonymous Phrases", sense.Phrases);
+        AddThesaurusGroups(body, "Near Antonyms", sense.NearAntonyms);
+        AddThesaurusGroups(body, "Antonyms", sense.Antonyms);
+        AddThesaurusGroups(body, "Antonyms & Near Antonyms", sense.Opposites);
+
+        if (sense.SynonymCrossReferences.Count > 0)
+            AddSimpleSection(body, "Synonym cross-references",
+                string.Join(", ", sense.SynonymCrossReferences));
+
+        foreach (var subSense in sense.SubSenses)
+        {
+            var nested = new StackPanel { Margin = new Thickness(18, 0, 0, 0) };
+            RenderThesaurusSense(nested, subSense, depth + 1);
+            body.Children.Add(nested);
+        }
+    }
+
+    private static bool HasSenseWordGroups(
+        System.Collections.Generic.IReadOnlyList<ThesaurusSense> senses,
+        bool synonyms)
+    {
+        return senses.Any(sense =>
+            (synonyms
+                ? sense.Synonyms.Count > 0 || sense.SimilarWords.Count > 0
+                : sense.NearAntonyms.Count > 0 || sense.Antonyms.Count > 0 || sense.Opposites.Count > 0)
+            || HasSenseWordGroups(sense.SubSenses, synonyms));
     }
 
     private static void AddThesaurusGroups(
