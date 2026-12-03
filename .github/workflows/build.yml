@@ -24,17 +24,11 @@ jobs:
         run: dotnet test tests/WinLens.Core.Tests/WinLens.Core.Tests.csproj -c Release
 
   build:
-    name: build (${{ matrix.rid }})
-    runs-on: ${{ matrix.runner }}
-
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - rid: win-x64
-            runner: windows-latest
-          - rid: win-arm64
-            runner: windows-11-arm
+    name: build (win-x64)
+    
+    runs-on: windows-latest
+    env:
+      RID: win-x64
 
     steps:
       - name: Checkout
@@ -58,7 +52,7 @@ jobs:
       # Self-contained: no runtime install needed. NOT single-file — WPF's native
       # DLLs (PresentationNative, wpfgfx, D3DCompiler, ...) can't be embedded in a
       # single-file bundle and a bare exe crashes with DllNotFoundException (badly
-      # on ARM64). So we publish a normal folder and ship it as a zip.
+      # on unsupported targets). So we publish a normal folder and ship it as a zip.
       - name: Publish (self-contained)
         run: dotnet publish WinLens.csproj -c Release -r ${{ matrix.rid }} --self-contained true -o publish-sc
 
