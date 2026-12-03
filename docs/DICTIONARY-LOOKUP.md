@@ -39,7 +39,7 @@ The API's `meta.section` identifies sections such as `alpha`, `biog`, `geog`, `i
 
 ## Thesaurus content shown
 
-The separate Thesaurus tab calls the official Collegiate Thesaurus API. It retains sense boundaries and separate word groups. Its synonym groups are also shown in the main Dictionary tab under **Synonyms of [headword]**, so they are visible without switching tabs. When supplied, it displays:
+The separate Thesaurus tab calls the official Collegiate Thesaurus API. It retains sense boundaries and separate word groups. Its synonym groups are also shown in the main Dictionary tab under **Synonyms of [headword]**, immediately after the dictionary entry results, so they are visible without switching tabs. When supplied, it displays:
 
 - Headword and part of speech.
 - A short definition and verbal examples for each sense.
