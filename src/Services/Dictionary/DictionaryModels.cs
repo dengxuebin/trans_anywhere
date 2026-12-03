@@ -93,7 +93,8 @@ public sealed record ThesaurusSense(
     IReadOnlyList<ThesaurusWordGroup> NearAntonyms,
     IReadOnlyList<ThesaurusWordGroup> Antonyms,
     IReadOnlyList<ThesaurusWordGroup> Opposites,
-    IReadOnlyList<string> SynonymCrossReferences);
+    IReadOnlyList<string> SynonymCrossReferences,
+    IReadOnlyList<ThesaurusSense> SubSenses);
 
 public sealed record ThesaurusEntry(
     string Headword,
