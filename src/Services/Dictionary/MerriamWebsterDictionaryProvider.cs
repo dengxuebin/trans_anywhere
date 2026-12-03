@@ -102,6 +102,7 @@ public sealed class MerriamWebsterDictionaryProvider
             var hwi = TryGetProperty(item, "hwi", out var headwordInfo) ? headwordInfo : default;
             var labels = MergeDistinct(ReadLabels(item), ReadLabels(hwi));
             var homograph = ReadInt(item, "hom");
+            var entrySection = ReadPathString(item, "meta", "section") ?? "";
             var pronunciations = ParsePronunciations(hwi);
             var quickDefinitions = ReadStringArray(item, "shortdef")
                 .Select(CleanMarkup)
@@ -122,7 +123,6 @@ public sealed class MerriamWebsterDictionaryProvider
             var supplementalExamples = ParseSupplementalExamples(item);
             var usageNotes = ParseParagraphs(item, "usages");
             var synonymNotes = ParseParagraphs(item, "syns");
-            var wordHistory = ParseParagraphs(item, "history");
             var crossReferences = ParseCrossReferences(item);
             var quotes = ParseQuotes(item);
             var artwork = ParseArtwork(item);
@@ -150,6 +150,7 @@ public sealed class MerriamWebsterDictionaryProvider
                 headword,
                 ReadString(item, "fl") ?? "",
                 homograph,
+                entrySection,
                 labels,
                 pronunciations,
                 quickDefinitions,
@@ -167,8 +168,7 @@ public sealed class MerriamWebsterDictionaryProvider
                 crossReferences,
                 quotes,
                 artwork,
-                tables,
-                wordHistory));
+                tables));
 
             // A word can have several homographs and parts of speech. Preserve
             // them all, with a generous guard against malformed or excessive data.
