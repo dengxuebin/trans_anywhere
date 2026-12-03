@@ -14,6 +14,7 @@ public sealed record DictionarySense(
     IReadOnlyList<string> Labels,
     IReadOnlyList<string> Examples,
     IReadOnlyList<string> UsageNotes,
+    string? Etymology,
     IReadOnlyList<DictionarySense> SubSenses);
 
 public sealed record DictionaryWordForm(
