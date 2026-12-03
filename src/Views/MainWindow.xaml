@@ -29,6 +29,7 @@
                         </MenuItem.Icon>
                     </MenuItem>
                     <MenuItem x:Name="TranslateSelectionItem" Header="Translate selection" Click="OnTranslateSelection"/>
+                    <MenuItem x:Name="LookUpSelectionItem" Header="Look up selected word" Click="OnLookUpSelection"/>
                     <Separator/>
                     <MenuItem Header="Settings" Click="OnOpenSettings">
                         <MenuItem.Icon>
