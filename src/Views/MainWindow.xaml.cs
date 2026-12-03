@@ -368,7 +368,8 @@ public partial class MainWindow : Window, IDisposable
             var popup = new DictionaryLookupWindow(
                 term,
                 selected.Bounds,
-                SecretStore.Unprotect(_settings.Current.MerriamWebsterKeyProtected));
+                SecretStore.Unprotect(_settings.Current.MerriamWebsterKeyProtected),
+                SecretStore.Unprotect(_settings.Current.MerriamWebsterThesaurusKeyProtected));
             _dictionaryPopup = popup;
             popup.Closed += (_, _) =>
             {
