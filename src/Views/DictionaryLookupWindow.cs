@@ -44,7 +44,7 @@ public sealed class DictionaryLookupWindow : Window
     private readonly TextBlock _thesaurusStatus;
     private readonly TextBlock _longmanStatus;
     private readonly TextBlock _longmanUrl;
-    private readonly WebView2CompositionControl _merriamWebView;
+    private readonly WebView2 _merriamWebView;
     private readonly TextBox _webAddressBox;
     private readonly TextBlock _webStatus;
     private readonly Button _pinButton;
@@ -63,10 +63,11 @@ public sealed class DictionaryLookupWindow : Window
         _anchor = anchor;
         _apiKey = merriamWebsterApiKey;
         _thesaurusKey = merriamWebsterThesaurusApiKey;
-        _merriamWebView = new WebView2CompositionControl
+        _merriamWebView = new WebView2
         {
             HorizontalAlignment = HorizontalAlignment.Stretch,
-            VerticalAlignment = VerticalAlignment.Stretch
+            VerticalAlignment = VerticalAlignment.Stretch,
+            AllowExternalDrop = false
         };
         _webAddressBox = new TextBox
         {
@@ -98,8 +99,11 @@ public sealed class DictionaryLookupWindow : Window
         WindowStartupLocation = WindowStartupLocation.Manual;
         WindowStyle = WindowStyle.None;
         ResizeMode = ResizeMode.CanResizeWithGrip;
-        AllowsTransparency = true;
-        Background = Brushes.Transparent;
+        // A layered transparent WPF window can interfere with an embedded browser's
+        // HWND rendering and hit testing. Keep this lookup popup opaque so WebView2
+        // can render and receive input reliably.
+        AllowsTransparency = false;
+        Background = new SolidColorBrush(Color.FromRgb(30, 34, 43));
         ShowInTaskbar = false;
         ShowActivated = false;
         Topmost = true;
@@ -324,9 +328,9 @@ public sealed class DictionaryLookupWindow : Window
             Content = websiteLayout
         };
         tabs.Items.Add(merriamWebsiteTab);
-        tabs.SelectionChanged += async (_, _) =>
+        tabs.SelectionChanged += async (_, e) =>
         {
-            if (ReferenceEquals(tabs.SelectedItem, merriamWebsiteTab))
+            if (e.AddedItems.Contains(merriamWebsiteTab))
                 await EnsureMerriamWebViewAsync();
         };
 
@@ -473,8 +477,8 @@ public sealed class DictionaryLookupWindow : Window
         catch (Exception ex)
         {
             _webStatus.Text =
-                "内置浏览器初始化失败。请安装 Microsoft Edge WebView2 Runtime，" +
-                "或点击“外部打开”。详细信息：" + ex.Message;
+                "内置浏览器初始化失败。请先安装 Microsoft Edge WebView2 Runtime，" +
+                "然后点击“刷新”或重新打开本标签；也可点击“外部打开”。详细信息：" + ex.Message;
         }
         finally
         {
