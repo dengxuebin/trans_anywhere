@@ -498,6 +498,16 @@ public sealed class DictionaryLookupWindow : Window
                 Margin = new Thickness(22 + depth * 14, 1, 0, 3)
             });
 
+        if (!string.IsNullOrWhiteSpace(sense.Etymology))
+            body.Children.Add(new TextBlock
+            {
+                Text = "Word origin: " + sense.Etymology,
+                Foreground = Muted,
+                FontSize = 11,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(22 + depth * 14, 1, 0, 3)
+            });
+
         foreach (var subSense in sense.SubSenses)
             RenderSense(body, subSense, depth + 1);
     }
