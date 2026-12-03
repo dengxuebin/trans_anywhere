@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -342,8 +343,24 @@ public partial class MainWindow : Window, IDisposable
         _busy = true;
         try
         {
-            var selected = await _selectionCapture.TryCaptureAsync();
-            selected ??= await _clipboardSelectionCapture.TryCaptureAsync();
+            var uiAutomationSelection = await _selectionCapture.TryCaptureAsync();
+            SelectionCaptureResult? selected;
+
+            // SumatraPDF's UIA Document provider can occasionally return a stale or
+            // mismatched TextPattern range. For dictionary lookup, prefer Ctrl+C's
+            // exact selection text in SumatraPDF, while keeping UIA as a fallback.
+            if (uiAutomationSelection is not null &&
+                IsSumatraPdfProcess(uiAutomationSelection.ProcessId))
+            {
+                selected = await _clipboardSelectionCapture.TryCaptureAsync(
+                    expectedProcessId: uiAutomationSelection.ProcessId);
+                selected ??= uiAutomationSelection;
+            }
+            else
+            {
+                selected = uiAutomationSelection ??
+                    await _clipboardSelectionCapture.TryCaptureAsync();
+            }
 
             if (selected is null || string.IsNullOrWhiteSpace(selected.Text))
             {
@@ -369,7 +386,8 @@ public partial class MainWindow : Window, IDisposable
                 term,
                 selected.Bounds,
                 SecretStore.Unprotect(_settings.Current.MerriamWebsterKeyProtected),
-                SecretStore.Unprotect(_settings.Current.MerriamWebsterThesaurusKeyProtected));
+                SecretStore.Unprotect(_settings.Current.MerriamWebsterThesaurusKeyProtected),
+                selected.Source);
             _dictionaryPopup = popup;
             popup.Closed += (_, _) =>
             {
@@ -387,6 +405,31 @@ public partial class MainWindow : Window, IDisposable
         finally
         {
             _busy = false;
+        }
+    }
+
+    private static bool IsSumatraPdfProcess(int processId)
+    {
+        try
+        {
+            using var process = Process.GetProcessById(processId);
+            return string.Equals(process.ProcessName, "SumatraPDF", StringComparison.OrdinalIgnoreCase);
+        }
+        catch (ArgumentException)
+        {
+            return false;
+        }
+        catch (InvalidOperationException)
+        {
+            return false;
+        }
+        catch (System.ComponentModel.Win32Exception)
+        {
+            return false;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return false;
         }
     }
 
