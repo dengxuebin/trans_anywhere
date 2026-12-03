@@ -26,10 +26,17 @@ public sealed record DictionaryPhrase(
     string PartOfSpeech,
     IReadOnlyList<DictionarySense> Senses);
 
+public sealed record DictionaryCrossReference(
+    string Label,
+    string Word,
+    string TargetId,
+    string? SenseNumber);
+
 public sealed record DictionaryParagraph(
     string Heading,
     string Text,
-    IReadOnlyList<string> Examples);
+    IReadOnlyList<string> Examples,
+    IReadOnlyList<string> CrossReferences);
 
 public sealed record DictionaryQuote(
     string Text,
@@ -51,6 +58,7 @@ public sealed record DictionaryEntry(
     int? Homograph,
     string Section,
     IReadOnlyList<string> Labels,
+    IReadOnlyList<DictionaryCrossReference> CognateCrossReferences,
     IReadOnlyList<DictionaryPronunciation> Pronunciations,
     IReadOnlyList<string> QuickDefinitions,
     IReadOnlyList<DictionarySense> Senses,
