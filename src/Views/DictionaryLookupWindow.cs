@@ -286,7 +286,13 @@ public sealed class DictionaryLookupWindow : Window
         websiteToolbar.Children.Add(forward);
 
         var reload = MakeButton("刷新", 48);
-        reload.Click += (_, _) => _merriamWebView.CoreWebView2?.Reload();
+        reload.Click += async (_, _) =>
+        {
+            if (_merriamWebViewReady)
+                _merriamWebView.CoreWebView2?.Reload();
+            else
+                await EnsureMerriamWebViewAsync();
+        };
         websiteToolbar.Children.Add(reload);
 
         websiteToolbar.Children.Add(_webAddressBox);
@@ -430,10 +436,30 @@ public sealed class DictionaryLookupWindow : Window
             return;
 
         _merriamWebViewInitializing = true;
-        _webStatus.Text = "正在初始化 Microsoft Edge WebView2…";
+        _webStatus.ToolTip = null;
+        _webStatus.Text = "正在检查 Microsoft Edge WebView2 Runtime…";
+        string? runtimeVersion = null;
 
         try
         {
+            // Check the installed Evergreen Runtime explicitly. Do not label every
+            // initialization failure as a missing Runtime: profile, permissions,
+            // loader, and environment errors can all fail after Runtime is installed.
+            try
+            {
+                runtimeVersion = CoreWebView2Environment.GetAvailableBrowserVersionString();
+            }
+            catch (WebView2RuntimeNotFoundException ex)
+            {
+                _webStatus.Text =
+                    "未检测到 Microsoft Edge WebView2 Runtime。请安装 Evergreen Runtime 后重试。详细信息：" +
+                    ex.Message;
+                _webStatus.ToolTip = ex.ToString();
+                return;
+            }
+
+            _webStatus.Text = "已检测到 WebView2 Runtime " + runtimeVersion + "，正在初始化内置浏览器…";
+
             string userDataFolder = Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                 "WinLens",
@@ -472,13 +498,20 @@ public sealed class DictionaryLookupWindow : Window
             };
 
             core.Navigate(BuildMerriamWebsterUrl());
+            _webStatus.ToolTip = "WebView2 Runtime " + runtimeVersion;
             _merriamWebViewReady = true;
         }
         catch (Exception ex)
         {
+            string runtimeStatus = runtimeVersion is null
+                ? "未能确认 WebView2 Runtime 状态"
+                : "已检测到 WebView2 Runtime " + runtimeVersion;
+
             _webStatus.Text =
-                "内置浏览器初始化失败。请先安装 Microsoft Edge WebView2 Runtime，" +
-                "然后点击“刷新”或重新打开本标签；也可点击“外部打开”。详细信息：" + ex.Message;
+                runtimeStatus + "，但内置浏览器初始化失败（错误码 0x" +
+                ex.HResult.ToString("X8") + "）：" + ex.Message +
+                "。将鼠标悬停在此处查看详细错误。";
+            _webStatus.ToolTip = ex.ToString();
         }
         finally
         {
