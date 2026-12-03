@@ -4,7 +4,7 @@
 
 1. Select an English word or short phrase in an application.
 2. Press \`Ctrl+Shift+D\`, or choose **Look up selected word** from the WinLens tray menu.
-3. Switch between **Merriam-Webster**, **Thesaurus**, and **Longman**.
+3. Switch between **Merriam-Webster**, **Thesaurus**, and **朗曼**.
 
 Dictionary lookup uses the same Windows UI Automation selection reader and clipboard fallback as selection translation.
 
@@ -83,13 +83,13 @@ If a request still times out:
 
 The app does not write either key into its logs or expose it in the error text.
 
-## Longman
+## 朗曼（Longman）
 
-The Longman tab opens the selected headword in Pearson's official Longman Dictionary of Contemporary English online service:
+The **朗曼** tab opens the selected headword in Pearson's official Longman Dictionary of Contemporary English online service:
 
 https://www.ldoceonline.com
 
-This version does not scrape or copy Longman dictionary text into WinLens. Displaying Longman definitions directly inside WinLens requires a Pearson-authorized data feed or written permission.
+WinLens launches the official entry in the user's default browser. It does not embed/frame the Pearson service, scrape its pages, or copy Longman dictionary text into the application. Pearson's current terms prohibit framing/enclosing the service and automated extraction without prior permission. Showing Longman definitions directly inside WinLens would require Pearson's prior written authorization or an authorized data feed.
 
 ## Windows build targets
 
@@ -100,5 +100,5 @@ For now, CI and release workflows publish Windows x64 only. ARM64 build and rele
 - Looks up words and short phrases (up to 100 characters).
 - Collegiate Dictionary API and Collegiate Thesaurus API use separate user-provided API keys.
 - The popup renders the structured reference data available from those APIs; it is not a pixel-for-pixel mirror of every module on Merriam-Webster's public website.
-- Longman opens the matching official online entry in the default browser.
+- **朗曼** opens the matching official online entry in the default browser.
 - The dictionary hotkey is currently fixed to \`Ctrl+Shift+D\`.
