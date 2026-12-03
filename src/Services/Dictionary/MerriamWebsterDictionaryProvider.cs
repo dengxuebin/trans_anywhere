@@ -99,10 +99,10 @@ public sealed class MerriamWebsterDictionaryProvider
                 ReadPathString(item, "meta", "id") ??
                 "Entry");
 
-            var labels = ReadLabels(item);
+            var hwi = TryGetProperty(item, "hwi", out var headwordInfo) ? headwordInfo : default;
+            var labels = MergeDistinct(ReadLabels(item), ReadLabels(hwi));
             var homograph = ReadInt(item, "hom");
-            var pronunciations = ParsePronunciations(
-                TryGetProperty(item, "hwi", out var hwi) ? hwi : default);
+            var pronunciations = ParsePronunciations(hwi);
 
             var senses = ParseDefinitionSections(item);
             var variants = ParseVariants(item);
@@ -266,6 +266,7 @@ public sealed class MerriamWebsterDictionaryProvider
             labels,
             Distinct(examples),
             Distinct(usageNotes),
+            ParseEtymology(sense),
             subSenses);
     }
 
@@ -293,7 +294,7 @@ public sealed class MerriamWebsterDictionaryProvider
             var tag = node[0].GetString();
             var value = node[1];
 
-            if (tag == "text" && value.ValueKind == JsonValueKind.String)
+            if (tag is "text" or "t" && value.ValueKind == JsonValueKind.String)
             {
                 text.Append(' ').Append(CleanMarkup(value.GetString() ?? ""));
                 return;
@@ -413,24 +414,42 @@ public sealed class MerriamWebsterDictionaryProvider
     private static List<DictionaryWordForm> ParseInflections(JsonElement entry)
     {
         var result = new List<DictionaryWordForm>();
-        if (!TryGetProperty(entry, "ins", out var inflections) ||
-            inflections.ValueKind != JsonValueKind.Array)
-            return result;
-
-        foreach (var item in inflections.EnumerateArray())
-        {
-            var word = CleanHeadword(ReadString(item, "if") ?? "");
-            if (string.IsNullOrWhiteSpace(word))
-                continue;
-
-            var label = ReadString(item, "il");
-            var pluralLabel = ReadString(item, "spl");
-            if (!string.IsNullOrWhiteSpace(pluralLabel))
-                label = string.IsNullOrWhiteSpace(label) ? pluralLabel : label + ", " + pluralLabel;
-            result.Add(new DictionaryWordForm(word, label));
-        }
-
+        CollectInflections(entry, result);
         return DistinctForms(result);
+    }
+
+    private static void CollectInflections(JsonElement node, List<DictionaryWordForm> output)
+    {
+        if (node.ValueKind == JsonValueKind.Object)
+        {
+            if (TryGetProperty(node, "ins", out var inflections) &&
+                inflections.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var item in inflections.EnumerateArray())
+                {
+                    var word = CleanHeadword(ReadString(item, "if") ?? "");
+                    if (string.IsNullOrWhiteSpace(word))
+                        continue;
+
+                    var label = ReadString(item, "il");
+                    var pluralLabel = ReadString(item, "spl");
+                    if (!string.IsNullOrWhiteSpace(pluralLabel))
+                        label = string.IsNullOrWhiteSpace(label) ? pluralLabel : label + ", " + pluralLabel;
+                    output.Add(new DictionaryWordForm(word, label));
+                }
+            }
+
+            foreach (var property in node.EnumerateObject())
+            {
+                if (!property.NameEquals("ins"))
+                    CollectInflections(property.Value, output);
+            }
+        }
+        else if (node.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var child in node.EnumerateArray())
+                CollectInflections(child, output);
+        }
     }
 
     private static List<DictionaryWordForm> ParseUndefinedRunOns(JsonElement entry)
@@ -509,7 +528,7 @@ public sealed class MerriamWebsterDictionaryProvider
 
         if (node.GetArrayLength() >= 2 && node[0].ValueKind == JsonValueKind.String)
         {
-            if (node[0].GetString() == "text" && node[1].ValueKind == JsonValueKind.String)
+            if (node[0].GetString() is "text" or "t" && node[1].ValueKind == JsonValueKind.String)
                 output.Append(' ').Append(CleanMarkup(node[1].GetString() ?? ""));
             return;
         }
