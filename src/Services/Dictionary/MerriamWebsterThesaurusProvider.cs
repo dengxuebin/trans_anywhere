@@ -201,18 +201,20 @@ public sealed class MerriamWebsterThesaurusProvider
             ? ReadDataText(dt, examples)
             : "";
 
-        var nestedDivider = divider;
-        var subSense = TryGetProperty(sense, "sdsense", out var sd) && sd.ValueKind == JsonValueKind.Object
-            ? ReadString(sd, "sd")
-            : null;
-        if (!string.IsNullOrWhiteSpace(subSense))
-            nestedDivider = subSense;
+        var subSenses = new List<ThesaurusSense>();
+        if (TryGetProperty(sense, "sdsense", out var subSense) &&
+            subSense.ValueKind == JsonValueKind.Object)
+        {
+            // sdsense is a second, explicitly divided definition, not a replacement
+            // for the parent sense. Keep both in the result hierarchy.
+            subSenses.Add(ParseSense(subSense, ReadString(subSense, "sd")));
+        }
 
         var synonymRefs = ReadStringArray(sense, "srefs");
 
         return new ThesaurusSense(
             ReadString(sense, "sn") ?? "",
-            nestedDivider,
+            divider,
             definition,
             Distinct(examples),
             ReadWordGroups(sense, "syn_list"),
@@ -222,7 +224,8 @@ public sealed class MerriamWebsterThesaurusProvider
             ReadWordGroups(sense, "near_list"),
             ReadWordGroups(sense, "ant_list"),
             ReadWordGroups(sense, "opp_list"),
-            synonymRefs);
+            synonymRefs,
+            subSenses);
     }
 
     private static List<ThesaurusWordGroup> ReadWordGroups(JsonElement parent, string propertyName)
