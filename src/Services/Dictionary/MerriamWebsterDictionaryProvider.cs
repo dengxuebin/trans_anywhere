@@ -118,7 +118,11 @@ public sealed class MerriamWebsterDictionaryProvider
             var supplementalExamples = ParseSupplementalExamples(item);
             var usageNotes = ParseParagraphs(item, "usages");
             var synonymNotes = ParseParagraphs(item, "syns");
+            var wordHistory = ParseParagraphs(item, "history");
             var crossReferences = ParseCrossReferences(item);
+            var quotes = ParseQuotes(item);
+            var artwork = ParseArtwork(item);
+            var tables = ParseTables(item);
 
             // A valid entry may be a short cross-reference without a definition.
             // Keep it when it still has useful headword, inflection or reference data.
@@ -151,7 +155,11 @@ public sealed class MerriamWebsterDictionaryProvider
                 supplementalExamples,
                 usageNotes,
                 synonymNotes,
-                crossReferences));
+                crossReferences,
+                quotes,
+                artwork,
+                tables,
+                wordHistory));
 
             // A word can have several homographs and parts of speech. Preserve
             // them all, with a generous guard against malformed or excessive data.
@@ -558,45 +566,112 @@ public sealed class MerriamWebsterDictionaryProvider
     private static List<DictionaryParagraph> ParseParagraphs(JsonElement entry, string propertyName)
     {
         var result = new List<DictionaryParagraph>();
-        if (!TryGetProperty(entry, propertyName, out var paragraphs) ||
-            paragraphs.ValueKind != JsonValueKind.Array)
+        if (!TryGetProperty(entry, propertyName, out var paragraphs))
             return result;
 
-        foreach (var paragraph in paragraphs.EnumerateArray())
+        if (paragraphs.ValueKind == JsonValueKind.Object)
         {
-            if (paragraph.ValueKind != JsonValueKind.Object)
-                continue;
-
-            var examples = new List<string>();
-            var text = TryGetProperty(paragraph, "pt", out var paragraphText)
-                ? ReadDataText(paragraphText, examples)
-                : "";
-            var heading = CleanMarkup(ReadString(paragraph, "pl") ?? "");
-            if (!string.IsNullOrWhiteSpace(text) || examples.Count > 0)
-                result.Add(new DictionaryParagraph(heading, text, Distinct(examples)));
+            AddParagraph(paragraphs, result);
+        }
+        else if (paragraphs.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var paragraph in paragraphs.EnumerateArray())
+            {
+                if (paragraph.ValueKind == JsonValueKind.Object)
+                    AddParagraph(paragraph, result);
+            }
         }
 
         return result;
     }
 
+    private static void AddParagraph(JsonElement paragraph, List<DictionaryParagraph> output)
+    {
+        var examples = new List<string>();
+        var text = TryGetProperty(paragraph, "pt", out var paragraphText)
+            ? ReadDataText(paragraphText, examples)
+            : "";
+        var heading = CleanMarkup(ReadString(paragraph, "pl") ?? "");
+        if (!string.IsNullOrWhiteSpace(text) || examples.Count > 0)
+            output.Add(new DictionaryParagraph(heading, text, Distinct(examples)));
+    }
+
+    private static List<DictionaryQuote> ParseQuotes(JsonElement entry)
+    {
+        var result = new List<DictionaryQuote>();
+        if (!TryGetProperty(entry, "quotes", out var quotes) ||
+            quotes.ValueKind != JsonValueKind.Array)
+            return result;
+
+        foreach (var quote in quotes.EnumerateArray())
+        {
+            var text = CleanMarkup(ReadString(quote, "t") ?? "");
+            if (string.IsNullOrWhiteSpace(text))
+                continue;
+
+            var attribution = TryGetProperty(quote, "aq", out var aq) ? aq : default;
+            result.Add(new DictionaryQuote(
+                text,
+                CleanOptional(ReadString(attribution, "auth")),
+                CleanOptional(ReadString(attribution, "source")),
+                CleanOptional(ReadString(attribution, "aqdate"))));
+        }
+
+        return result;
+    }
+
+    private static DictionaryArtwork? ParseArtwork(JsonElement entry)
+    {
+        if (!TryGetProperty(entry, "art", out var art))
+            return null;
+
+        var id = ReadString(art, "artid");
+        if (string.IsNullOrWhiteSpace(id))
+            return null;
+
+        return new DictionaryArtwork(id, CleanOptional(ReadString(art, "capt")));
+    }
+
+    private static List<DictionaryTable> ParseTables(JsonElement entry)
+    {
+        var result = new List<DictionaryTable>();
+        if (!TryGetProperty(entry, "table", out var tables))
+            return result;
+
+        if (tables.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var table in tables.EnumerateArray())
+                AddTable(table, result);
+        }
+        else if (tables.ValueKind == JsonValueKind.Object)
+        {
+            AddTable(tables, result);
+        }
+
+        return result;
+    }
+
+    private static void AddTable(JsonElement table, List<DictionaryTable> output)
+    {
+        var id = ReadString(table, "tableid");
+        if (!string.IsNullOrWhiteSpace(id))
+            output.Add(new DictionaryTable(id, ReadString(table, "displayname") ?? "Table"));
+    }
+
+    private static string? CleanOptional(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            return null;
+        var cleaned = CleanMarkup(value);
+        return string.IsNullOrWhiteSpace(cleaned) ? null : cleaned;
+    }
+
     private static List<string> ParseCrossReferences(JsonElement entry)
     {
         var result = new List<string>();
-        if (TryGetProperty(entry, "dxnls", out var references) &&
-            references.ValueKind == JsonValueKind.Array)
-        {
-            foreach (var reference in references.EnumerateArray())
-            {
-                if (reference.ValueKind == JsonValueKind.String)
-                {
-                    var value = CleanMarkup(reference.GetString() ?? "");
-                    if (!string.IsNullOrWhiteSpace(value))
-                        result.Add(value);
-                }
-            }
-        }
-
-        return Distinct(result);
+        AddStringArray(entry, "dxnls", result);
+        AddStringArray(entry, "srefs", result);
+        return Distinct(result.Select(CleanMarkup));
     }
 
     private static List<string> ReadLabels(JsonElement element)
@@ -692,9 +767,11 @@ public sealed class MerriamWebsterDictionaryProvider
         value = Regex.Replace(value, @"\{([a-zA-Z_]+)\|([^}]*)\}", match =>
         {
             var fields = match.Groups[2].Value.Split('|');
-            for (var index = fields.Length - 1; index >= 0; index--)
+            // Merriam-Webster's token documentation defines field 2 as the
+            // displayed link text; later fields are target IDs or sense metadata.
+            foreach (var field in fields)
             {
-                var candidate = fields[index].Trim();
+                var candidate = field.Trim();
                 if (candidate.Length > 0)
                     return candidate;
             }
