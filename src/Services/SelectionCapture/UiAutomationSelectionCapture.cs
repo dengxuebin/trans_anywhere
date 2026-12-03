@@ -163,17 +163,11 @@ public sealed class UiAutomationSelectionCapture
     {
         try
         {
-            // UIA returns a flat array of x, y, width, height tuples (not Rect[]).
-            double[] rectangles = range.GetBoundingRectangles();
+            Rect[] rectangles = range.GetBoundingRectangles();
             Rect? bounds = null;
 
-            for (int i = 0; i + 3 < rectangles.Length; i += 4)
+            foreach (Rect rect in rectangles)
             {
-                var rect = new Rect(
-                    rectangles[i],
-                    rectangles[i + 1],
-                    rectangles[i + 2],
-                    rectangles[i + 3]);
                 if (!IsUsable(rect))
                     continue;
 
