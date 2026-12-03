@@ -4,47 +4,66 @@
 
 1. Select an English word or short phrase in an application.
 2. Press \`Ctrl+Shift+D\`, or choose **Look up selected word** from the WinLens tray menu.
-3. Switch between the **Merriam-Webster** and **Longman** tabs.
+3. Switch between **Merriam-Webster**, **Thesaurus**, and **Longman**.
 
 Dictionary lookup uses the same Windows UI Automation selection reader and clipboard fallback as selection translation.
 
-## Merriam-Webster
+## Merriam-Webster API keys
 
-The in-app lookup uses Merriam-Webster's official Collegiate Dictionary API.
+WinLens supports two separate Merriam-Webster reference APIs:
 
-1. Open https://www.dictionaryapi.com/register/index.
-2. Register an application and request the **Collegiate Dictionary** API key.
-3. Verify the registration email and retrieve the key from the developer account.
-4. Open WinLens Settings → English dictionaries and paste the key into **Merriam-Webster API key**.
-5. Select a word and press \`Ctrl+Shift+D\`.
+- **Collegiate Dictionary** — definitions, pronunciations, examples, etymology, usage and synonym paragraphs.
+- **Collegiate Thesaurus** — synonyms, near synonyms, related words, synonymous phrases, antonyms and near antonyms.
 
-The key is stored encrypted for the current Windows user with Windows DPAPI. It is not written to logs.
+When registering an application at https://www.dictionaryapi.com/register/index, request both references. Merriam-Webster allows two API keys per developer registration. Paste each key into its matching field under **WinLens Settings → English dictionaries**. The two keys are stored independently and encrypted for the current Windows user with DPAPI.
 
-### What is displayed
+Do not put both API keys into one field. The dictionary key is sent only to the \`/collegiate/json/\` endpoint; the thesaurus key is sent only to the \`/thesaurus/json/\` endpoint.
 
-WinLens parses the structured JSON entry rather than displaying only the \`shortdef\` field. Merriam-Webster documents \`shortdef\` as an abridged preview of the first three senses, not as a replacement for the complete entry.
+## Dictionary content shown
 
-When the API provides the data, the popup displays:
+The in-app lookup parses the structured JSON entry rather than displaying only the \`shortdef\` field. When supplied by the Collegiate Dictionary API, the popup displays:
 
-- All parsed main senses and divided/sub-senses, with sense numbers and grammatical / subject / usage labels.
-- Definitions, sense-level examples, and usage notes embedded in definitions.
-- Multiple pronunciation respellings and the associated audio links.
-- Spelling variants, alternate headwords, inflected forms, and undefined run-on forms.
-- Defined run-on phrases and phrasal expressions with their definitions.
-- Supplemental examples, larger usage discussions, and synonym discussion paragraphs.
-- Entry-level and sense-level etymologies, first-known-use dates, and cross-references.
-- Spelling suggestions when the API returns suggestions instead of a matching entry.
+- Separate headword / homograph entries and parts of speech, including any additional entry such as a geographical-name sense returned for the query.
+- Main senses, divided senses, labels, definition text, and verbal illustrations.
+- Multiple pronunciations and audio links.
+- Variants, alternate headwords, inflected forms, and run-on forms / phrases.
+- Supplemental examples and top-level quotations, including author, source, and date attribution when supplied.
+- Usage discussions, synonym discussions, entry- and sense-level etymologies, and first-known-use dates.
+- Word-history paragraphs when the API response contains them.
+- Cross-references, illustration links, and table links.
 
-The API schema contains more specialised elements than a compact popup can meaningfully display. Some cross-reference links, tables, illustrations, quotation attributions, and fine-grained typography are not yet rendered as interactive rich content. Therefore the in-app presentation is more complete than the previous short-definition view, but it is not intended to be a pixel-for-pixel replica of Merriam-Webster's website. The website may also surface other reference products or page modules that are not part of the Collegiate Dictionary endpoint.
+Some Merriam-Webster webpage modules are not part of the Collegiate Dictionary endpoint. In particular, the website's **Recent Examples on the Web** are automatically compiled from external online sources and are not the same as the API's curated entry examples / quotations. **Browse Nearby Words** is also a website navigation feature. The **Simple Definition** and **Kids Definition** areas can be sourced from other dictionary products (for example, Learner's / Elementary Dictionary), which are not requested by this two-key configuration. WinLens therefore links to the official web entry for content outside the supplied reference data; it does not fabricate those sections.
 
-Official documentation:
+The Collegiate API can return geography-related entries as separate entries when they are present in the API response. Whether a geographical entry is returned for a particular query is determined by Merriam-Webster's data, not by WinLens.
+
+## Thesaurus content shown
+
+The separate Thesaurus tab calls the official Collegiate Thesaurus API. It retains sense boundaries and separate word groups. When supplied, it displays:
+
+- Headword and part of speech.
+- A short definition and verbal examples for each sense.
+- **Synonyms & Similar Words** (\`syn_list\`).
+- **Synonyms & Near Synonyms** (\`sim_list\`).
+- **Related Words** (\`rel_list\`).
+- **Synonymous Phrases** (\`phrase_list\`).
+- **Near Antonyms** (\`near_list\`).
+- **Antonyms** (\`ant_list\`).
+- **Antonyms & Near Antonyms** (\`opp_list\`).
+- Word-specific subject / regional / usage labels and spelling variants.
+
+These word groups should not be flattened together. Merriam-Webster's online thesaurus presents different senses separately (for example, *alliance* “as in treaty”, “as in coalition”, and “as in partnership”). The app therefore renders separate sections for each sense and preserves the API's group boundaries.
+
+When no exact headword is found, the API may return spelling suggestions. The popup displays those suggestions and provides a link to the corresponding official online entry.
+
+Official product pages and JSON field documentation:
 
 - https://www.dictionaryapi.com/products/api-collegiate-dictionary.htm
-- https://dictionaryapi.com/products/json
+- https://www.dictionaryapi.com/products/api-collegiate-thesaurus
+- https://www.dictionaryapi.com/products/json
 
-### Terms and attribution
+## Usage and attribution
 
-Merriam-Webster's terms permit non-commercial use up to 1,000 queries per day per reference work; commercial use requires a separate license. The application displays the official, unmodified Merriam-Webster logo and identifies the API product. Check the current API Terms and Branding Guidelines before distributing the application or enabling commercial use:
+The API terms currently limit non-commercial use to 1,000 queries per day per API key per reference work. Commercial use requires a separate license. Applications using Merriam-Webster APIs must follow the current logo / attribution requirements. Check the current terms and branding guidelines before distributing the app or enabling commercial use:
 
 - https://www.dictionaryapi.com/info/terms-of-service
 - https://www.dictionaryapi.com/info/branding-guidelines
@@ -57,9 +76,14 @@ https://www.ldoceonline.com
 
 This version does not scrape or copy Longman dictionary text into WinLens. Displaying Longman definitions directly inside WinLens requires a Pearson-authorized data feed or written permission.
 
+## Windows build targets
+
+For now, CI and release workflows publish Windows x64 only. ARM64 build and release jobs are paused.
+
 ## Current scope
 
 - Looks up words and short phrases (up to 100 characters).
-- Merriam-Webster: parses complete structured Collegiate entries and renders the available senses, examples, labels, forms, phrases, usage / synonym discussions, etymology, and other available reference sections.
-- Longman: opens the matching official online entry in the default browser.
+- Collegiate Dictionary API and Collegiate Thesaurus API use separate user-provided API keys.
+- The popup renders the structured reference data available from those APIs; it is not a pixel-for-pixel mirror of every module on Merriam-Webster's public website.
+- Longman opens the matching official online entry in the default browser.
 - The dictionary hotkey is currently fixed to \`Ctrl+Shift+D\`.
