@@ -17,11 +17,6 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <Reference Include="UIAutomationClient" />
-    <Reference Include="UIAutomationTypes" />
-  </ItemGroup>
-
-  <ItemGroup>
     <PackageReference Include="Hardcodet.NotifyIcon.Wpf" Version="2.0.1" />
     <!-- System.Drawing.Common ships in-box with the .NET 10 Windows Desktop runtime,
          so no explicit PackageReference is needed (it was required on .NET 8). -->
