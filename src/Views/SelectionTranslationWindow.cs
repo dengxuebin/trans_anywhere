@@ -1,5 +1,5 @@
 using System;
-using System.Drawing;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -41,6 +41,7 @@ public sealed class SelectionTranslationWindow : Window
         AllowsTransparency = true;
         Background = Brushes.Transparent;
         ShowInTaskbar = false;
+        ShowActivated = false; // Keep the original application focused so later captures can still see its selection.
         Topmost = true;
 
         var root = new Border
@@ -248,10 +249,21 @@ public sealed class SelectionTranslationWindow : Window
         }));
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativePoint
+    {
+        public int X;
+        public int Y;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern bool GetCursorPos(out NativePoint point);
+
     private static Point MousePositionFallback()
     {
-        var p = System.Windows.Forms.Cursor.Position;
-        return new Point(p.X + 12, p.Y + 12);
+        return GetCursorPos(out var point)
+            ? new Point(point.X + 12, point.Y + 12)
+            : new Point(100, 100);
     }
 
     private static TextBlock MakeLabel(string text) => new()
