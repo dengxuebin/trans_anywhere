@@ -1,10 +1,13 @@
 # Selection translation MVP
 
-This branch adds the first in-app native selection-capture path to the WinLens-derived application.
+This branch adds the first native text-selection translation path to the WinLens-derived application.
 
 ## Included
 
 - UI Automation selection capture through `TextPattern.GetSelection()`.
+- Searches both the focused element / its ancestors and text-provider descendants, including PDF-reader Document elements such as SumatraPDF's.
+- Clipboard-copy fallback for applications that do not expose a usable UI Automation selection.
+- The clipboard fallback waits for the selection shortcut modifiers to be released, sends `Ctrl+C`, reads plain text, and best-effort restores the previous clipboard if no other app has changed it in the meantime.
 - A new global shortcut: `Ctrl+Shift+Y`.
 - Translation through the existing configured translation backend.
 - A small always-on-top result window positioned near the selected text when UI Automation supplies geometry.
@@ -13,10 +16,10 @@ This branch adds the first in-app native selection-capture path to the WinLens-d
 
 ## Known limits
 
-- This first pass uses UI Automation only. If a focused control does not expose a non-empty TextPattern selection, the app reports that no accessible selection was found. Clipboard capture is a follow-up item.
-- Selection bounds are optional; some providers return selected text without geometry.
+- Clipboard fallback depends on the target application supporting `Ctrl+C` for its current selection. If neither UI Automation nor clipboard copying can retrieve text, use the existing region OCR shortcut (`Ctrl+Shift+R`).
+- Clipboard restoration is best-effort. If another app changes the clipboard after the copy operation, the newer clipboard contents are left untouched.
 - The new shortcut is currently fixed to Ctrl+Shift+Y. A settings control will make it configurable in a later pass.
-- This has not been exercised against every target application. Test Word, Excel, PowerPoint, Obsidian, Typora, VS Code, SumatraPDF, Acrobat, Edge, Chrome, and WeChat on Windows.
+- The popup placement and UI Automation behavior still need manual Windows tests in Word, Excel, PowerPoint, Obsidian, Typora, VS Code, SumatraPDF, Acrobat, Edge, Chrome and chat apps.
 
 ## Build
 
@@ -30,4 +33,4 @@ dotnet test tests/WinLens.Core.Tests/WinLens.Core.Tests.csproj -c Release
 
 ## GitHub Actions
 
-On a fork, enable Actions in the repository's **Actions** tab before relying on CI. If the pull request was opened while Actions were disabled, enabling workflows may not retroactively start a run for that existing commit; a subsequent push to the pull-request branch will generate a new `pull_request` synchronization event. Check the pull request's **Checks** section and confirm all required jobs pass before merging.
+The `build` workflow runs unit tests and builds / publishes Windows x64 and ARM64 packages. Confirm all jobs pass and test the new shortcut in the target Windows applications before merging.
