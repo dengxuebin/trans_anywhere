@@ -123,6 +123,7 @@ public sealed class MerriamWebsterDictionaryProvider
             var supplementalExamples = ParseSupplementalExamples(item);
             var usageNotes = ParseParagraphs(item, "usages");
             var synonymNotes = ParseParagraphs(item, "syns");
+            var cognateCrossReferences = ParseCognateCrossReferences(item);
             var crossReferences = ParseCrossReferences(item);
             var quotes = ParseQuotes(item);
             var artwork = ParseArtwork(item);
@@ -139,6 +140,7 @@ public sealed class MerriamWebsterDictionaryProvider
                 phrases.Count == 0 &&
                 usageNotes.Count == 0 &&
                 synonymNotes.Count == 0 &&
+                cognateCrossReferences.Count == 0 &&
                 quotes.Count == 0 &&
                 artwork is null &&
                 tables.Count == 0)
@@ -152,6 +154,7 @@ public sealed class MerriamWebsterDictionaryProvider
                 homograph,
                 entrySection,
                 labels,
+                cognateCrossReferences,
                 pronunciations,
                 quickDefinitions,
                 senses,
@@ -601,8 +604,9 @@ public sealed class MerriamWebsterDictionaryProvider
             ? ReadDataText(paragraphText, examples)
             : "";
         var heading = CleanMarkup(ReadString(paragraph, "pl") ?? "");
-        if (!string.IsNullOrWhiteSpace(text) || examples.Count > 0)
-            output.Add(new DictionaryParagraph(heading, text, Distinct(examples)));
+        var crossReferences = ReadStringArray(paragraph, "sarefs");
+        if (!string.IsNullOrWhiteSpace(text) || examples.Count > 0 || crossReferences.Count > 0)
+            output.Add(new DictionaryParagraph(heading, text, Distinct(examples), crossReferences));
     }
 
     private static List<DictionaryQuote> ParseQuotes(JsonElement entry)
@@ -673,6 +677,44 @@ public sealed class MerriamWebsterDictionaryProvider
             return null;
         var cleaned = CleanMarkup(value);
         return string.IsNullOrWhiteSpace(cleaned) ? null : cleaned;
+    }
+
+    private static List<DictionaryCrossReference> ParseCognateCrossReferences(JsonElement entry)
+    {
+        var result = new List<DictionaryCrossReference>();
+        if (!TryGetProperty(entry, "cxs", out var sections) ||
+            sections.ValueKind != JsonValueKind.Array)
+            return result;
+
+        foreach (var section in sections.EnumerateArray())
+        {
+            var label = CleanMarkup(ReadString(section, "cxl") ?? "variant of");
+            if (!TryGetProperty(section, "cxtis", out var targets) ||
+                targets.ValueKind != JsonValueKind.Array)
+                continue;
+
+            foreach (var target in targets.EnumerateArray())
+            {
+                var word = CleanMarkup(ReadString(target, "cxt") ?? "");
+                if (string.IsNullOrWhiteSpace(word))
+                    continue;
+
+                var targetId = ReadString(target, "cxr");
+                if (string.IsNullOrWhiteSpace(targetId))
+                    targetId = word;
+
+                result.Add(new DictionaryCrossReference(
+                    label,
+                    word,
+                    targetId,
+                    CleanOptional(ReadString(target, "cxn"))));
+            }
+        }
+
+        return result
+            .GroupBy(reference => reference.TargetId, StringComparer.OrdinalIgnoreCase)
+            .Select(group => group.First())
+            .ToList();
     }
 
     private static List<string> ParseCrossReferences(JsonElement entry)
