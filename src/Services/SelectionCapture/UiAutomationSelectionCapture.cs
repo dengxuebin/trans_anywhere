@@ -112,6 +112,80 @@ public sealed class UiAutomationSelectionCapture
         }
     }
 
+    /// <summary>
+    /// Resolves the UI Automation element under a screen point and walks back to
+    /// the PDF Document text provider. This is more reliable for SumatraPDF than
+    /// querying only FocusedElement after a mouse selection.
+    /// </summary>
+    public async Task<(bool IsDocument, SelectionCaptureResult? Selection)> TryCaptureAtPointAsync(
+        Point screenPoint,
+        int expectedProcessId,
+        CancellationToken cancellationToken = default)
+    {
+        var work = Task.Run(() =>
+        {
+            try
+            {
+                AutomationElement target = AutomationElement.FromPoint(screenPoint);
+                int processId = target.Current.ProcessId;
+                if (processId != expectedProcessId || processId == Environment.ProcessId)
+                    return (false, (SelectionCaptureResult?)null);
+
+                AutomationElement? current = target;
+                for (int depth = 0; current is not null && depth < _maxParentDepth; depth++)
+                {
+                    if (current.Current.ProcessId != processId)
+                        break;
+
+                    bool isDocument = current.Current.ControlType == ControlType.Document;
+                    bool hasTextPattern = current.TryGetCurrentPattern(
+                        TextPattern.Pattern, out _);
+
+                    if (isDocument || hasTextPattern)
+                    {
+                        var selected = TryReadTextSelection(current, processId);
+                        if (selected is not null || isDocument)
+                            return (true, selected);
+                    }
+
+                    current = GetControlParent(current);
+                }
+
+                // Some fragment providers expose the document as a child of the
+                // canvas rather than as a normal Control View ancestor.
+                AutomationElement? provider =
+                    target.FindFirst(TreeScope.Descendants, DocumentCondition);
+                provider ??= target.FindFirst(TreeScope.Descendants, TextPatternAvailableCondition);
+
+                if (provider is not null && provider.Current.ProcessId == processId)
+                    return (true, TryReadTextSelection(provider, processId));
+
+                return (false, (SelectionCaptureResult?)null);
+            }
+            catch (Exception ex) when (IsRecoverableAutomationException(ex))
+            {
+                return (false, (SelectionCaptureResult?)null);
+            }
+        }, CancellationToken.None);
+
+        try
+        {
+            return await work.WaitAsync(_timeout, cancellationToken).ConfigureAwait(false);
+        }
+        catch (TimeoutException)
+        {
+            return (false, null);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex) when (IsRecoverableAutomationException(ex))
+        {
+            return (false, null);
+        }
+    }
+
     private SelectionCaptureResult? TryCaptureCore()
     {
         AutomationElement? focused;
