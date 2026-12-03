@@ -296,6 +296,13 @@ public sealed class DictionaryLookupWindow : Window
 
     public async Task LoadEntryAsync()
     {
+        // Load the two independent reference works in parallel. A slow Dictionary
+        // response must not leave the Thesaurus tab blank (or vice versa).
+        await Task.WhenAll(LoadDictionaryAsync(), LoadThesaurusAsync());
+    }
+
+    private async Task LoadDictionaryAsync()
+    {
         if (string.IsNullOrWhiteSpace(_apiKey))
         {
             _status.Text = "Add your Collegiate Dictionary API key in WinLens Settings to show definitions.";
@@ -305,30 +312,27 @@ public sealed class DictionaryLookupWindow : Window
             register.HorizontalAlignment = HorizontalAlignment.Left;
             register.Click += (_, _) => OpenUrl("https://www.dictionaryapi.com/register/index");
             _resultPanel.Children.Add(register);
-        }
-        else
-        {
-            try
-            {
-                _status.Text = "Looking up…";
-                var provider = new MerriamWebsterDictionaryProvider();
-                var result = await provider.LookupAsync(_term, _apiKey);
-                RenderResult(result);
-            }
-            catch (Exception ex)
-            {
-                _status.Text = ex.Message;
-                _resultPanel.Children.Clear();
-                var openOnline = MakeButton("Open Merriam-Webster online", 210);
-                openOnline.Height = 34;
-                openOnline.HorizontalAlignment = HorizontalAlignment.Left;
-                openOnline.Click += (_, _) => OpenUrl(
-                    "https://www.merriam-webster.com/dictionary/" + Uri.EscapeDataString(_term));
-                _resultPanel.Children.Add(openOnline);
-            }
+            return;
         }
 
-        await LoadThesaurusAsync();
+        try
+        {
+            _status.Text = "Looking up… (up to 30 seconds per attempt)";
+            var provider = new MerriamWebsterDictionaryProvider();
+            var result = await provider.LookupAsync(_term, _apiKey);
+            RenderResult(result);
+        }
+        catch (Exception ex)
+        {
+            _status.Text = ex.Message;
+            _resultPanel.Children.Clear();
+            var openOnline = MakeButton("Open Merriam-Webster online", 210);
+            openOnline.Height = 34;
+            openOnline.HorizontalAlignment = HorizontalAlignment.Left;
+            openOnline.Click += (_, _) => OpenUrl(
+                "https://www.merriam-webster.com/dictionary/" + Uri.EscapeDataString(_term));
+            _resultPanel.Children.Add(openOnline);
+        }
     }
 
     private async Task LoadThesaurusAsync()
@@ -347,7 +351,7 @@ public sealed class DictionaryLookupWindow : Window
 
         try
         {
-            _thesaurusStatus.Text = "Looking up synonyms and antonyms…";
+            _thesaurusStatus.Text = "Looking up synonyms and antonyms… (up to 30 seconds per attempt)";
             var provider = new MerriamWebsterThesaurusProvider();
             var result = await provider.LookupAsync(_term, _thesaurusKey);
             RenderThesaurusResult(result);
