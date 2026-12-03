@@ -317,8 +317,12 @@ public sealed class DictionaryLookupWindow : Window
             Header = "韦氏官网",
             Content = websiteLayout
         };
-        merriamWebsiteTab.Selected += async (_, _) => await EnsureMerriamWebViewAsync();
         tabs.Items.Add(merriamWebsiteTab);
+        tabs.SelectionChanged += async (_, _) =>
+        {
+            if (ReferenceEquals(tabs.SelectedItem, merriamWebsiteTab))
+                await EnsureMerriamWebViewAsync();
+        };
 
         var longmanContent = new StackPanel { Margin = new Thickness(18), VerticalAlignment = VerticalAlignment.Top };
         longmanContent.Children.Add(new TextBlock
