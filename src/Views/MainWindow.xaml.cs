@@ -40,6 +40,8 @@ public partial class MainWindow : Window, IDisposable
     private DictionaryLookupWindow? _dictionaryPopup;
     private bool _selectionHotkeyLive;
     private bool _dictionaryHotkeyLive;
+    private string? _selectionHotkeyRegistrationError;
+    private string? _dictionaryHotkeyRegistrationError;
     // Whether Windows accepted each shortcut; the tray menu only advertises live ones.
     private bool _hotkeyLive;
     private bool _regionHotkeyLive;
@@ -79,10 +81,16 @@ public partial class MainWindow : Window, IDisposable
         }
 
         if (!_selectionHotkeyLive)
-            Tray.ShowBalloonTip("WinLens", "The selection shortcut Ctrl+Shift+Y is already in use. Use the tray menu instead.", BalloonIcon.Warning);
+            Tray.ShowBalloonTip("WinLens",
+                "Ctrl+Shift+Y could not be registered: " + _selectionHotkeyRegistrationError +
+                " Use the tray menu or close other WinLens instances.",
+                BalloonIcon.Warning);
 
         if (!_dictionaryHotkeyLive)
-            Tray.ShowBalloonTip("WinLens", "The dictionary shortcut Ctrl+Shift+D is already in use. Use the tray menu instead.", BalloonIcon.Warning);
+            Tray.ShowBalloonTip("WinLens",
+                "Ctrl+Shift+D could not be registered: " + _dictionaryHotkeyRegistrationError +
+                " Use the tray menu or close other WinLens instances.",
+                BalloonIcon.Warning);
 
         if (_settings.HotkeysWereReset)
             Tray.ShowBalloonTip("WinLens",
@@ -140,27 +148,35 @@ public partial class MainWindow : Window, IDisposable
         _dictionaryHotkey = new GlobalHotkey(this, DictionaryHotkeyId);
         _dictionaryHotkey.Pressed += OnDictionaryHotkey;
 
-        _hotkeyLive = TryRegister(_hotkey, s.HotkeyModifiers, s.HotkeyKey);
-        _regionHotkeyLive = TryRegister(_regionHotkey, s.RegionHotkeyModifiers, s.RegionHotkeyKey);
+        _hotkeyLive = TryRegister(_hotkey, s.HotkeyModifiers, s.HotkeyKey, out _);
+        _regionHotkeyLive = TryRegister(_regionHotkey, s.RegionHotkeyModifiers, s.RegionHotkeyKey, out _);
         // Deliberately distinct from the existing full-screen and region shortcuts.
         // A configurable binding will be added to Settings in a later pass.
         _selectionHotkeyLive = TryRegister(
-            _selectionHotkey, HotkeyModifiers.Control | HotkeyModifiers.Shift, Key.Y);
+            _selectionHotkey, HotkeyModifiers.Control | HotkeyModifiers.Shift, Key.Y,
+            out _selectionHotkeyRegistrationError);
         _dictionaryHotkeyLive = TryRegister(
-            _dictionaryHotkey, HotkeyModifiers.Control | HotkeyModifiers.Shift, Key.D);
+            _dictionaryHotkey, HotkeyModifiers.Control | HotkeyModifiers.Shift, Key.D,
+            out _dictionaryHotkeyRegistrationError);
         return (_hotkeyLive, _regionHotkeyLive);
     }
 
-    private static bool TryRegister(GlobalHotkey hotkey, HotkeyModifiers mods, Key key)
+    private static bool TryRegister(
+        GlobalHotkey hotkey,
+        HotkeyModifiers mods,
+        Key key,
+        out string? error)
     {
         try
         {
             hotkey.Register(mods, key);
+            error = null;
             return true;
         }
-        catch
+        catch (Exception ex)
         {
-            return false; // combination already owned by another app
+            error = ex.Message;
+            return false;
         }
     }
 
@@ -259,8 +275,8 @@ public partial class MainWindow : Window, IDisposable
             ? HotkeyText.Format(s.HotkeyModifiers, s.HotkeyKey) : "";
         TranslateRegionItem.InputGestureText = _regionHotkeyLive
             ? HotkeyText.Format(s.RegionHotkeyModifiers, s.RegionHotkeyKey) : "";
-        TranslateSelectionItem.InputGestureText = _selectionHotkeyLive ? "Ctrl+Shift+Y" : "";
-        LookUpSelectionItem.InputGestureText = _dictionaryHotkeyLive ? "Ctrl+Shift+D" : "";
+        TranslateSelectionItem.InputGestureText = _selectionHotkeyLive ? "Ctrl+Shift+Y" : "快捷键未注册";
+        LookUpSelectionItem.InputGestureText = _dictionaryHotkeyLive ? "Ctrl+Shift+D" : "快捷键未注册";
     }
 
     private async void OnTranslateNow(object sender, RoutedEventArgs e)
