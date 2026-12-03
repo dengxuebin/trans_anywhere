@@ -671,6 +671,23 @@ public sealed class DictionaryLookupWindow : Window
                 body.Children.Add(ExampleText(example));
         }
 
+        if (entry.Quotes.Count > 0)
+        {
+            AddSectionHeading(body, "Examples of " + entry.Headword + " in a Sentence");
+            foreach (var quote in entry.Quotes)
+            {
+                body.Children.Add(ExampleText(quote.Text));
+                var attribution = string.Join(", ", new[]
+                {
+                    quote.Author,
+                    quote.Source,
+                    quote.Date
+                }.Where(value => !string.IsNullOrWhiteSpace(value)));
+                if (!string.IsNullOrWhiteSpace(attribution))
+                    body.Children.Add(MutedText("— " + attribution, 10));
+            }
+        }
+
         RenderParagraphs(body, "Usage notes", entry.UsageNotes);
         RenderParagraphs(body, "Synonym discussions", entry.SynonymNotes);
 
@@ -679,6 +696,43 @@ public sealed class DictionaryLookupWindow : Window
 
         if (!string.IsNullOrWhiteSpace(entry.FirstKnownUse))
             AddSimpleSection(body, "First known use", entry.FirstKnownUse);
+
+        RenderParagraphs(body, "Word History", entry.WordHistory);
+
+        if (entry.Artwork is not null)
+        {
+            var caption = string.IsNullOrWhiteSpace(entry.Artwork.Caption)
+                ? "View illustration"
+                : entry.Artwork.Caption;
+            AddSectionHeading(body, "Illustration");
+            var artLink = MakeButton("Open illustration", 150);
+            artLink.Height = 28;
+            artLink.HorizontalAlignment = HorizontalAlignment.Left;
+            artLink.Click += (_, _) => OpenUrl(
+                "https://www.merriam-webster.com/art/dict/" +
+                Uri.EscapeDataString(entry.Artwork.Id) + ".htm");
+            body.Children.Add(artLink);
+            body.Children.Add(new TextBlock
+            {
+                Text = caption,
+                Foreground = Muted,
+                FontSize = 11,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 4, 0, 0)
+            });
+        }
+
+        foreach (var table in entry.Tables)
+        {
+            var tableLink = MakeButton(table.DisplayName, Math.Min(260, Math.Max(130, table.DisplayName.Length * 8)));
+            tableLink.Height = 28;
+            tableLink.HorizontalAlignment = HorizontalAlignment.Left;
+            tableLink.Margin = new Thickness(0, 4, 0, 0);
+            tableLink.Click += (_, _) => OpenUrl(
+                "https://www.merriam-webster.com/table/collegiate/" +
+                Uri.EscapeDataString(table.Id) + ".htm");
+            body.Children.Add(tableLink);
+        }
 
         if (entry.CrossReferences.Count > 0)
             AddSimpleSection(body, "See also", string.Join("; ", entry.CrossReferences));
@@ -689,6 +743,14 @@ public sealed class DictionaryLookupWindow : Window
             AddSimpleSection(body, "Search forms", string.Join(", ", visibleStems) +
                 (entry.Stems.Count > visibleStems.Length ? " …" : ""));
         }
+
+        var onlineDictionary = MakeButton("Open full Merriam-Webster entry", 250);
+        onlineDictionary.Height = 28;
+        onlineDictionary.HorizontalAlignment = HorizontalAlignment.Left;
+        onlineDictionary.Margin = new Thickness(0, 10, 0, 0);
+        onlineDictionary.Click += (_, _) => OpenUrl(
+            "https://www.merriam-webster.com/dictionary/" + Uri.EscapeDataString(entry.Headword));
+        body.Children.Add(onlineDictionary);
 
         card.Child = body;
         return card;
