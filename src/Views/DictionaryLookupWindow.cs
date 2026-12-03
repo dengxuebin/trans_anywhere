@@ -782,6 +782,28 @@ public sealed class DictionaryLookupWindow : Window
             body.Children.Add(tableLink);
         }
 
+        if (entry.CognateCrossReferences.Count > 0)
+        {
+            AddSectionHeading(body, "Related spellings and cognates");
+            foreach (var reference in entry.CognateCrossReferences)
+            {
+                var label = string.IsNullOrWhiteSpace(reference.Label)
+                    ? reference.Word
+                    : reference.Label + " " + reference.Word;
+                if (!string.IsNullOrWhiteSpace(reference.SenseNumber))
+                    label += " (sense " + reference.SenseNumber + ")";
+
+                var link = MakeButton(label, Math.Min(300, Math.Max(130, label.Length * 7)));
+                link.Height = 28;
+                link.HorizontalAlignment = HorizontalAlignment.Left;
+                link.Margin = new Thickness(0, 3, 0, 0);
+                link.Click += (_, _) => OpenUrl(
+                    "https://www.merriam-webster.com/dictionary/" +
+                    Uri.EscapeDataString(reference.TargetId));
+                body.Children.Add(link);
+            }
+        }
+
         if (entry.CrossReferences.Count > 0)
             AddSimpleSection(body, "See also", string.Join("; ", entry.CrossReferences));
 
@@ -898,6 +920,23 @@ public sealed class DictionaryLookupWindow : Window
 
             foreach (var example in paragraph.Examples)
                 body.Children.Add(ExampleText(example));
+
+            if (paragraph.CrossReferences.Count > 0)
+            {
+                var refs = new WrapPanel { Margin = new Thickness(0, 4, 0, 2) };
+                refs.Children.Add(MutedText("See also: ", 11));
+                foreach (var reference in paragraph.CrossReferences)
+                {
+                    var link = MakeButton(reference, Math.Min(210, Math.Max(80, reference.Length * 8)));
+                    link.Height = 25;
+                    link.Margin = new Thickness(2, 0, 4, 2);
+                    link.Click += (_, _) => OpenUrl(
+                        "https://www.merriam-webster.com/dictionary/" +
+                        Uri.EscapeDataString(reference));
+                    refs.Children.Add(link);
+                }
+                body.Children.Add(refs);
+            }
         }
     }
 
