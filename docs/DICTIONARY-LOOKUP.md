@@ -17,7 +17,7 @@ WinLens can show a small action bar next to selected text. When the active appli
 
 The action bar carries the text and selection bounds captured from the source application, so the action still works after clicking the bar moves focus away from that application. It does not replace the global shortcuts: applications that do not expose UI Automation TextPattern selection events can continue to use **Ctrl+Shift+Y** and **Ctrl+Shift+D**.
 
-**SumatraPDF fallback:** because SumatraPDF exposes its PDF text through a custom UI Automation Document fragment, WinLens also checks the current selection after a left-button release inside SumatraPDF. This covers mouse-drag selection and double-click word selection even when the desktop-root UIA event subscription does not deliver the document event consistently. The fallback checks the selected range against the mouse-up location and prefers the exact text copied from SumatraPDF; it restores the clipboard snapshot after reading. Other applications continue to use UI Automation selection-change events.
+**SumatraPDF fallback:** because SumatraPDF exposes PDF text through a custom UI Automation Document fragment, WinLens resolves the UIA element directly under the mouse-up point and walks to its Document text provider. It then attempts clipboard capture even if `TextPattern.GetSelection()` returns no range; this avoids the earlier logic error where a null UIA result prevented the clipboard fallback from running. The pointer must hit the PDF document rather than a toolbar, tab, or scrollbar. The copied text is preferred when available, the prior clipboard is restored, and the popup is positioned from the selected range bounds or the mouse-up point. Other applications continue to use UI Automation selection-change events.
 
 ## Merriam-Webster API keys
 
@@ -117,7 +117,7 @@ WinLens is a single-instance tray application. When updating, exit the previous 
 
 ## SumatraPDF selection accuracy
 
-For dictionary lookup in SumatraPDF, WinLens prefers the text copied from the active PDF selection over the UI Automation TextPattern result. The UI Automation value remains a fallback if the copy operation is unavailable. The copy fallback waits for Ctrl, Shift, and the triggering hotkey key (D or Y) to be released, and verifies that the foreground process is still the same process that exposed the UI Automation selection. Hover over the lookup status line to see whether the query came from Clipboard copy or Windows UI Automation.
+For dictionary lookup in SumatraPDF, WinLens prefers the text copied from the active PDF selection over the UI Automation TextPattern result. The UI Automation value remains a fallback if the copy operation is unavailable. For floating actions, the mouse-up point is first resolved to the PDF Document provider, and clipboard capture is attempted even when UIA returns no selection range. The copy fallback verifies that the foreground process is still SumatraPDF and restores the previous clipboard when safe. Hover over the lookup status line to see whether the query came from Clipboard copy or Windows UI Automation.
 
 ## Windows build targets
 
