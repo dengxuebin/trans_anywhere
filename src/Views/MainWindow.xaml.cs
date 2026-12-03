@@ -39,6 +39,7 @@ public partial class MainWindow : Window, IDisposable
     private SelectionTranslationWindow? _selectionPopup;
     private DictionaryLookupWindow? _dictionaryPopup;
     private TextSelectionMonitor? _textSelectionMonitor;
+    private LeftMouseReleaseMonitor? _leftMouseReleaseMonitor;
     private SelectionActionWindow? _selectionActionPopup;
     private bool _selectionHotkeyLive;
     private bool _dictionaryHotkeyLive;
@@ -79,6 +80,20 @@ public partial class MainWindow : Window, IDisposable
             Tray.ShowBalloonTip(
                 "WinLens",
                 "The floating selection menu could not start: " + selectionMonitorError +
+                " You can still use Ctrl+Shift+Y and Ctrl+Shift+D.",
+                BalloonIcon.Warning);
+        }
+
+        // SumatraPDF exposes selection through a custom UIA Document fragment. Its
+        // selection event is not consistently observed through desktop-root listeners,
+        // so also sample the selection after mouse releases inside SumatraPDF.
+        _leftMouseReleaseMonitor = new LeftMouseReleaseMonitor(Dispatcher);
+        _leftMouseReleaseMonitor.LeftButtonReleased += OnGlobalLeftButtonReleased;
+        if (!_leftMouseReleaseMonitor.Start(out var mouseMonitorError))
+        {
+            Tray.ShowBalloonTip(
+                "WinLens",
+                "PDF selection auto-actions are unavailable: " + mouseMonitorError +
                 " You can still use Ctrl+Shift+Y and Ctrl+Shift+D.",
                 BalloonIcon.Warning);
         }
@@ -282,6 +297,15 @@ public partial class MainWindow : Window, IDisposable
         if (_busy || _settingsWindow is { IsVisible: true } ||
             selection is null || string.IsNullOrWhiteSpace(selection.Text))
         {
+            // Sumatra's custom Document provider can emit a transient null result
+            // through the root event subscription. Its mouse-release fallback owns
+            // dismissal for that app, so do not close a valid menu prematurely.
+            if (_selectionActionPopup is not null &&
+                IsSumatraPdfProcess(_selectionActionPopup.Selection.ProcessId))
+            {
+                return;
+            }
+
             CloseSelectionActionPopup();
             return;
         }
@@ -316,6 +340,64 @@ public partial class MainWindow : Window, IDisposable
                 _selectionActionPopup = null;
         };
         popup.ShowNearSelection();
+    }
+
+    private async void OnGlobalLeftButtonReleased(int processId, Point mousePoint)
+    {
+        if (!IsSumatraPdfProcess(processId) ||
+            _busy ||
+            _settingsWindow is { IsVisible: true })
+        {
+            return;
+        }
+
+        // Wait for SumatraPDF to finish applying the drag / double-click selection.
+        await Task.Delay(180);
+        if (_busy || _settingsWindow is { IsVisible: true })
+            return;
+
+        var uiAutomationSelection = await _selectionCapture.TryCaptureAsync();
+        if (uiAutomationSelection is null ||
+            uiAutomationSelection.ProcessId != processId ||
+            string.IsNullOrWhiteSpace(uiAutomationSelection.Text))
+        {
+            CloseSelectionActionPopup();
+            return;
+        }
+
+        // Do not resurrect a stale selection when the user clicked elsewhere in
+        // the Sumatra window (toolbar, tabs, scrollbars, etc.).
+        Rect? bounds = uiAutomationSelection.Bounds;
+        if (bounds is Rect selectedBounds)
+        {
+            selectedBounds.Inflate(24, 24);
+            if (!selectedBounds.Contains(mousePoint))
+            {
+                CloseSelectionActionPopup();
+                return;
+            }
+        }
+
+        // Sumatra's UIA range can occasionally lag behind the visible text selection.
+        // Ctrl+C gives the exact selected string; ClipboardSelectionCapture restores
+        // the user's previous clipboard contents after reading it.
+        var copiedSelection = await _clipboardSelectionCapture.TryCaptureAsync(
+            expectedProcessId: processId);
+
+        SelectionCaptureResult selected = copiedSelection is not null
+            ? copiedSelection with { Bounds = bounds }
+            : uiAutomationSelection;
+
+        if (selected.Bounds is null)
+            selected = selected with { Bounds = new Rect(mousePoint.X, mousePoint.Y, 1, 1) };
+
+        if (string.IsNullOrWhiteSpace(selected.Text))
+        {
+            CloseSelectionActionPopup();
+            return;
+        }
+
+        OnTextSelectionChanged(selected);
     }
 
     private void CloseSelectionActionPopup()
@@ -782,6 +864,8 @@ public partial class MainWindow : Window, IDisposable
     {
         _textSelectionMonitor?.Dispose();
         _textSelectionMonitor = null;
+        _leftMouseReleaseMonitor?.Dispose();
+        _leftMouseReleaseMonitor = null;
         CloseSelectionActionPopup();
         _hotkey?.Dispose();
         _regionHotkey?.Dispose();
