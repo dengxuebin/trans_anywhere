@@ -48,7 +48,8 @@ public sealed class DictionaryLookupWindow : Window
         string term,
         Rect? anchor,
         string? merriamWebsterApiKey,
-        string? merriamWebsterThesaurusApiKey)
+        string? merriamWebsterThesaurusApiKey,
+        string? captureSource = null)
     {
         _term = (term ?? "").Trim();
         _anchor = anchor;
@@ -166,7 +167,13 @@ public sealed class DictionaryLookupWindow : Window
             Text = "Looking up…",
             Foreground = new SolidColorBrush(Color.FromRgb(190, 199, 215)),
             TextWrapping = TextWrapping.Wrap,
-            Margin = new Thickness(0, 4, 0, 10)
+            Margin = new Thickness(0, 4, 0, 10),
+            ToolTip = "Selection source: " + (captureSource switch
+            {
+                "clipboard-copy-selection" => "Clipboard copy",
+                "uia-text-selection" => "Windows UI Automation",
+                _ => "Unknown"
+            })
         };
         mwContent.Children.Add(_status);
 
