@@ -32,19 +32,27 @@ public sealed class DictionaryLookupWindow : Window
 
     private readonly string _term;
     private readonly string? _apiKey;
+    private readonly string? _thesaurusKey;
     private readonly Rect? _anchor;
     private readonly StackPanel _resultPanel;
     private readonly TextBlock _status;
+    private readonly StackPanel _thesaurusPanel;
+    private readonly TextBlock _thesaurusStatus;
     private readonly TextBlock _longmanStatus;
     private readonly TextBlock _longmanUrl;
     private readonly Button _pinButton;
     private bool _pinned = true;
 
-    public DictionaryLookupWindow(string term, Rect? anchor, string? merriamWebsterApiKey)
+    public DictionaryLookupWindow(
+        string term,
+        Rect? anchor,
+        string? merriamWebsterApiKey,
+        string? merriamWebsterThesaurusApiKey)
     {
         _term = (term ?? "").Trim();
         _anchor = anchor;
         _apiKey = merriamWebsterApiKey;
+        _thesaurusKey = merriamWebsterThesaurusApiKey;
 
         Title = $"Dictionary — {_term}";
         Width = 640;
@@ -173,6 +181,37 @@ public sealed class DictionaryLookupWindow : Window
         };
         tabs.Items.Add(mwTab);
 
+        var thesaurusContent = new StackPanel { Margin = new Thickness(12) };
+        var thesaurusHeader = new TextBlock
+        {
+            Text = "Merriam-Webster's Collegiate® Thesaurus",
+            FontSize = 14,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = Brushes.White,
+            Margin = new Thickness(0, 0, 0, 8)
+        };
+        thesaurusContent.Children.Add(thesaurusHeader);
+
+        _thesaurusStatus = new TextBlock
+        {
+            Text = "Looking up synonyms and antonyms…",
+            Foreground = Muted,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 2, 0, 10)
+        };
+        thesaurusContent.Children.Add(_thesaurusStatus);
+        _thesaurusPanel = new StackPanel();
+        thesaurusContent.Children.Add(_thesaurusPanel);
+
+        var thesaurusTab = new TabItem { Header = "Thesaurus" };
+        thesaurusTab.Content = new ScrollViewer
+        {
+            Content = thesaurusContent,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
+        };
+        tabs.Items.Add(thesaurusTab);
+
         var longmanContent = new StackPanel { Margin = new Thickness(18), VerticalAlignment = VerticalAlignment.Top };
         longmanContent.Children.Add(new TextBlock
         {
@@ -259,34 +298,237 @@ public sealed class DictionaryLookupWindow : Window
     {
         if (string.IsNullOrWhiteSpace(_apiKey))
         {
-            _status.Text = "To enable the in-app Merriam-Webster lookup, add your Collegiate Dictionary API key in WinLens Settings.";
+            _status.Text = "Add your Collegiate Dictionary API key in WinLens Settings to show definitions.";
             _resultPanel.Children.Clear();
             var register = MakeButton("Register for a Merriam-Webster API key", 250);
             register.Height = 34;
             register.HorizontalAlignment = HorizontalAlignment.Left;
             register.Click += (_, _) => OpenUrl("https://www.dictionaryapi.com/register/index");
             _resultPanel.Children.Add(register);
+        }
+        else
+        {
+            try
+            {
+                _status.Text = "Looking up…";
+                var provider = new MerriamWebsterDictionaryProvider();
+                var result = await provider.LookupAsync(_term, _apiKey);
+                RenderResult(result);
+            }
+            catch (Exception ex)
+            {
+                _status.Text = ex.Message;
+                _resultPanel.Children.Clear();
+                var openOnline = MakeButton("Open Merriam-Webster online", 210);
+                openOnline.Height = 34;
+                openOnline.HorizontalAlignment = HorizontalAlignment.Left;
+                openOnline.Click += (_, _) => OpenUrl(
+                    "https://www.merriam-webster.com/dictionary/" + Uri.EscapeDataString(_term));
+                _resultPanel.Children.Add(openOnline);
+            }
+        }
+
+        await LoadThesaurusAsync();
+    }
+
+    private async Task LoadThesaurusAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_thesaurusKey))
+        {
+            _thesaurusStatus.Text = "Add your Collegiate Thesaurus API key in WinLens Settings to show synonyms, related words and antonyms.";
+            _thesaurusPanel.Children.Clear();
+            var register = MakeButton("Register for the Collegiate Thesaurus API", 280);
+            register.Height = 34;
+            register.HorizontalAlignment = HorizontalAlignment.Left;
+            register.Click += (_, _) => OpenUrl("https://www.dictionaryapi.com/register/index");
+            _thesaurusPanel.Children.Add(register);
             return;
         }
 
         try
         {
-            _status.Text = "Looking up…";
-            var provider = new MerriamWebsterDictionaryProvider();
-            var result = await provider.LookupAsync(_term, _apiKey);
-            RenderResult(result);
+            _thesaurusStatus.Text = "Looking up synonyms and antonyms…";
+            var provider = new MerriamWebsterThesaurusProvider();
+            var result = await provider.LookupAsync(_term, _thesaurusKey);
+            RenderThesaurusResult(result);
         }
         catch (Exception ex)
         {
-            _status.Text = ex.Message;
-            _resultPanel.Children.Clear();
-            var openOnline = MakeButton("Open Merriam-Webster online", 210);
+            _thesaurusStatus.Text = ex.Message;
+            _thesaurusPanel.Children.Clear();
+            var openOnline = MakeButton("Open Merriam-Webster Thesaurus", 240);
             openOnline.Height = 34;
             openOnline.HorizontalAlignment = HorizontalAlignment.Left;
             openOnline.Click += (_, _) => OpenUrl(
-                "https://www.merriam-webster.com/dictionary/" + Uri.EscapeDataString(_term));
-            _resultPanel.Children.Add(openOnline);
+                "https://www.merriam-webster.com/thesaurus/" + Uri.EscapeDataString(_term));
+            _thesaurusPanel.Children.Add(openOnline);
         }
+    }
+
+    private void RenderThesaurusResult(ThesaurusLookupResponse result)
+    {
+        _thesaurusPanel.Children.Clear();
+
+        if (result.Entries.Count == 0)
+        {
+            _thesaurusStatus.Text = result.Suggestions.Count > 0
+                ? "No exact thesaurus entry was found. Did you mean:"
+                : "No thesaurus entry was found for this selection.";
+
+            foreach (var suggestion in result.Suggestions.Take(12))
+            {
+                var button = MakeButton(suggestion, Math.Min(260, Math.Max(90, suggestion.Length * 9)));
+                button.HorizontalAlignment = HorizontalAlignment.Left;
+                button.Margin = new Thickness(0, 3, 0, 3);
+                button.Click += async (_, _) =>
+                {
+                    _thesaurusStatus.Text = $"Looking up {suggestion}…";
+                    _thesaurusPanel.Children.Clear();
+                    try
+                    {
+                        var provider = new MerriamWebsterThesaurusProvider();
+                        RenderThesaurusResult(await provider.LookupAsync(suggestion, _thesaurusKey!));
+                    }
+                    catch (Exception ex)
+                    {
+                        _thesaurusStatus.Text = ex.Message;
+                    }
+                };
+                _thesaurusPanel.Children.Add(button);
+            }
+            return;
+        }
+
+        _thesaurusStatus.Text = $"Found {result.Entries.Count} thesaurus entr{(result.Entries.Count == 1 ? "y" : "ies")}. Groups are kept separate by sense.";
+        foreach (var entry in result.Entries)
+            _thesaurusPanel.Children.Add(RenderThesaurusEntry(entry));
+
+        _thesaurusStatus.Text += "  Source: Merriam-Webster's Collegiate® Thesaurus.";
+    }
+
+    private UIElement RenderThesaurusEntry(ThesaurusEntry entry)
+    {
+        var card = new Border
+        {
+            Background = new SolidColorBrush(Color.FromRgb(43, 49, 62)),
+            BorderBrush = new SolidColorBrush(Color.FromRgb(68, 78, 94)),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(12),
+            Margin = new Thickness(0, 0, 0, 10)
+        };
+
+        var body = new StackPanel();
+        var heading = new WrapPanel();
+        heading.Children.Add(new TextBlock
+        {
+            Text = entry.Headword,
+            FontSize = 19,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = Brushes.White,
+            Margin = new Thickness(0, 0, 8, 0)
+        });
+        if (!string.IsNullOrWhiteSpace(entry.PartOfSpeech))
+            heading.Children.Add(MutedText(entry.PartOfSpeech, 12));
+        body.Children.Add(heading);
+
+        foreach (var sense in entry.Senses)
+        {
+            var senseHeading = new WrapPanel { Margin = new Thickness(0, 10, 0, 3) };
+            if (!string.IsNullOrWhiteSpace(sense.Number))
+                senseHeading.Children.Add(MutedText(sense.Number + ". ", 12));
+            if (!string.IsNullOrWhiteSpace(sense.Divider))
+                senseHeading.Children.Add(new TextBlock
+                {
+                    Text = "as in " + sense.Divider,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = Accent,
+                    TextWrapping = TextWrapping.Wrap
+                });
+            if (senseHeading.Children.Count > 0)
+                body.Children.Add(senseHeading);
+
+            if (!string.IsNullOrWhiteSpace(sense.Definition))
+                body.Children.Add(new TextBlock
+                {
+                    Text = sense.Definition,
+                    Foreground = MainText,
+                    FontSize = 12,
+                    TextWrapping = TextWrapping.Wrap,
+                    Margin = new Thickness(0, 0, 0, 4)
+                });
+
+            foreach (var example in sense.Examples)
+                body.Children.Add(ExampleText(example));
+
+            AddThesaurusGroups(body, "Synonyms & Similar Words", sense.Synonyms);
+            AddThesaurusGroups(body, "Synonyms & Near Synonyms", sense.SimilarWords);
+            AddThesaurusGroups(body, "Related Words", sense.RelatedWords);
+            AddThesaurusGroups(body, "Synonymous Phrases", sense.Phrases);
+            AddThesaurusGroups(body, "Near Antonyms", sense.NearAntonyms);
+            AddThesaurusGroups(body, "Antonyms", sense.Antonyms);
+            AddThesaurusGroups(body, "Antonyms & Near Antonyms", sense.Opposites);
+
+            if (sense.SynonymCrossReferences.Count > 0)
+                AddSimpleSection(body, "Synonym cross-references",
+                    string.Join(", ", sense.SynonymCrossReferences));
+        }
+
+        if (entry.Senses.Count == 0)
+        {
+            AddWordGroups(body, entry.AllSynonyms, "Synonyms");
+            AddWordGroups(body, entry.AllAntonyms, "Antonyms");
+        }
+
+        var online = MakeButton("Open full online thesaurus entry", 250);
+        online.Height = 30;
+        online.HorizontalAlignment = HorizontalAlignment.Left;
+        online.Margin = new Thickness(0, 12, 0, 0);
+        online.Click += (_, _) => OpenUrl(
+            "https://www.merriam-webster.com/thesaurus/" + Uri.EscapeDataString(entry.Headword));
+        body.Children.Add(online);
+
+        card.Child = body;
+        return card;
+    }
+
+    private static void AddThesaurusGroups(
+        StackPanel body,
+        string heading,
+        System.Collections.Generic.IReadOnlyList<ThesaurusWordGroup> groups)
+    {
+        if (groups.Count == 0)
+            return;
+
+        AddSectionHeading(body, heading);
+        foreach (var group in groups)
+        {
+            var wrap = new WrapPanel { Margin = new Thickness(0, 1, 0, 4) };
+            foreach (var word in group.Words)
+            {
+                var label = word.Word;
+                if (word.Labels.Count > 0)
+                    label += " (" + string.Join(", ", word.Labels) + ")";
+                if (word.Variants.Count > 0)
+                    label += " [" + string.Join("; ", word.Variants) + "]";
+                wrap.Children.Add(MutedText(label, 12));
+            }
+            body.Children.Add(wrap);
+        }
+    }
+
+    private static void AddWordGroups(StackPanel body, System.Collections.Generic.IReadOnlyList<string> words, string heading)
+    {
+        if (words.Count == 0)
+            return;
+        AddSectionHeading(body, heading);
+        body.Children.Add(new TextBlock
+        {
+            Text = string.Join(", ", words),
+            Foreground = MainText,
+            FontSize = 12,
+            TextWrapping = TextWrapping.Wrap
+        });
     }
 
     public void ShowNearSelection()
