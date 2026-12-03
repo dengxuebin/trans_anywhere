@@ -35,6 +35,7 @@ public sealed class DictionaryLookupWindow : Window
     private readonly string? _thesaurusKey;
     private readonly Rect? _anchor;
     private readonly StackPanel _resultPanel;
+    private readonly StackPanel _inlineSynonymsPanel;
     private readonly TextBlock _status;
     private readonly StackPanel _thesaurusPanel;
     private readonly TextBlock _thesaurusStatus;
@@ -168,6 +169,11 @@ public sealed class DictionaryLookupWindow : Window
             Margin = new Thickness(0, 4, 0, 10)
         };
         mwContent.Children.Add(_status);
+
+        // Surface thesaurus synonyms in the dictionary tab as well, matching the
+        // "Synonyms of ..." section on the official word page.
+        _inlineSynonymsPanel = new StackPanel { Margin = new Thickness(0, 0, 0, 8) };
+        mwContent.Children.Add(_inlineSynonymsPanel);
 
         _resultPanel = new StackPanel();
         mwContent.Children.Add(_resultPanel);
@@ -340,6 +346,10 @@ public sealed class DictionaryLookupWindow : Window
         if (string.IsNullOrWhiteSpace(_thesaurusKey))
         {
             _thesaurusStatus.Text = "Add your Collegiate Thesaurus API key in WinLens Settings to show synonyms, related words and antonyms.";
+            _inlineSynonymsPanel.Children.Clear();
+            _inlineSynonymsPanel.Children.Add(MutedText(
+                "Add the Collegiate Thesaurus API key in Settings to show synonyms here.",
+                11));
             _thesaurusPanel.Children.Clear();
             var register = MakeButton("Register for the Collegiate Thesaurus API", 280);
             register.Height = 34;
@@ -359,6 +369,10 @@ public sealed class DictionaryLookupWindow : Window
         catch (Exception ex)
         {
             _thesaurusStatus.Text = ex.Message;
+            _inlineSynonymsPanel.Children.Clear();
+            _inlineSynonymsPanel.Children.Add(MutedText(
+                "Synonyms could not be loaded from the Collegiate Thesaurus API: " + ex.Message,
+                11));
             _thesaurusPanel.Children.Clear();
             var openOnline = MakeButton("Open Merriam-Webster Thesaurus", 240);
             openOnline.Height = 34;
@@ -369,8 +383,13 @@ public sealed class DictionaryLookupWindow : Window
         }
     }
 
-    private void RenderThesaurusResult(ThesaurusLookupResponse result)
+    private void RenderThesaurusResult(
+        ThesaurusLookupResponse result,
+        bool updateInlineSynonyms = true)
     {
+        if (updateInlineSynonyms)
+            RenderInlineSynonyms(result);
+
         _thesaurusPanel.Children.Clear();
 
         if (result.Entries.Count == 0)
@@ -391,7 +410,9 @@ public sealed class DictionaryLookupWindow : Window
                     try
                     {
                         var provider = new MerriamWebsterThesaurusProvider();
-                        RenderThesaurusResult(await provider.LookupAsync(suggestion, _thesaurusKey!));
+                        RenderThesaurusResult(
+                            await provider.LookupAsync(suggestion, _thesaurusKey!),
+                            updateInlineSynonyms: false);
                     }
                     catch (Exception ex)
                     {
@@ -408,6 +429,73 @@ public sealed class DictionaryLookupWindow : Window
             _thesaurusPanel.Children.Add(RenderThesaurusEntry(entry));
 
         _thesaurusStatus.Text += "  Source: Merriam-Webster's Collegiate® Thesaurus.";
+    }
+
+    private void RenderInlineSynonyms(ThesaurusLookupResponse result)
+    {
+        _inlineSynonymsPanel.Children.Clear();
+
+        if (result.Entries.Count == 0)
+            return;
+
+        foreach (var entry in result.Entries)
+        {
+            AddSectionHeading(_inlineSynonymsPanel, "Synonyms of " + entry.Headword);
+            if (!string.IsNullOrWhiteSpace(entry.PartOfSpeech))
+                _inlineSynonymsPanel.Children.Add(MutedText(entry.PartOfSpeech, 11));
+
+            bool hasSenseSynonyms = false;
+            foreach (var sense in entry.Senses)
+                hasSenseSynonyms |= RenderInlineSynonymSense(_inlineSynonymsPanel, sense);
+
+            // Some API entries expose an entry-level synonym index without
+            // sense-level groups. Keep that data visible as a fallback.
+            if (!hasSenseSynonyms && entry.AllSynonyms.Count > 0)
+                AddWordGroups(_inlineSynonymsPanel, entry.AllSynonyms, "Synonyms");
+
+            if (!hasSenseSynonyms && entry.AllSynonyms.Count == 0)
+                _inlineSynonymsPanel.Children.Add(MutedText(
+                    "No synonym groups were supplied for this entry. See the Thesaurus tab for the complete reference response.",
+                    11));
+        }
+
+        _inlineSynonymsPanel.Children.Add(MutedText(
+            "Source: Merriam-Webster's Collegiate® Thesaurus API. Word groups remain separated by sense.",
+            10));
+    }
+
+    private static bool RenderInlineSynonymSense(StackPanel body, ThesaurusSense sense)
+    {
+        bool hasGroups = sense.Synonyms.Count > 0 || sense.SimilarWords.Count > 0;
+
+        if (hasGroups)
+        {
+            var senseHeading = new WrapPanel { Margin = new Thickness(0, 6, 0, 2) };
+            if (!string.IsNullOrWhiteSpace(sense.Number))
+                senseHeading.Children.Add(MutedText(sense.Number + ". ", 11));
+            if (!string.IsNullOrWhiteSpace(sense.Divider))
+                senseHeading.Children.Add(MutedText("as in " + sense.Divider, 11));
+            if (senseHeading.Children.Count > 0)
+                body.Children.Add(senseHeading);
+
+            if (!string.IsNullOrWhiteSpace(sense.Definition))
+                body.Children.Add(new TextBlock
+                {
+                    Text = sense.Definition,
+                    Foreground = MainText,
+                    FontSize = 11,
+                    TextWrapping = TextWrapping.Wrap,
+                    Margin = new Thickness(0, 0, 0, 3)
+                });
+
+            AddThesaurusGroups(body, "Synonyms & Similar Words", sense.Synonyms);
+            AddThesaurusGroups(body, "Synonyms & Near Synonyms", sense.SimilarWords);
+        }
+
+        foreach (var subSense in sense.SubSenses)
+            hasGroups |= RenderInlineSynonymSense(body, subSense);
+
+        return hasGroups;
     }
 
     private UIElement RenderThesaurusEntry(ThesaurusEntry entry)
@@ -624,7 +712,43 @@ public sealed class DictionaryLookupWindow : Window
         foreach (var entry in result.Entries)
             _resultPanel.Children.Add(RenderEntry(entry));
 
+        _resultPanel.Children.Add(RenderWebsiteOnlySections());
+
         _status.Text += "  Source: Merriam-Webster's Collegiate® Dictionary.";
+    }
+
+    private UIElement RenderWebsiteOnlySections()
+    {
+        var card = new Border
+        {
+            Background = new SolidColorBrush(Color.FromRgb(38, 44, 56)),
+            BorderBrush = new SolidColorBrush(Color.FromRgb(68, 78, 94)),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(12),
+            Margin = new Thickness(0, 0, 0, 10)
+        };
+
+        var body = new StackPanel();
+        AddSectionHeading(body, "More sections on Merriam-Webster.com");
+        body.Children.Add(new TextBlock
+        {
+            Text = "The Collegiate APIs do not provide the website's Browse Nearby Words, Rhymes, Phrases Containing, Recent Examples on the Web, or Did you know? modules. They are editorial or site-navigation content outside the two API responses. The dictionary and thesaurus data available through your API keys are shown above and in the Thesaurus tab.",
+            Foreground = Muted,
+            FontSize = 11,
+            TextWrapping = TextWrapping.Wrap
+        });
+
+        var open = MakeButton("Open full Merriam-Webster webpage", 250);
+        open.Height = 30;
+        open.HorizontalAlignment = HorizontalAlignment.Left;
+        open.Margin = new Thickness(0, 9, 0, 0);
+        open.Click += (_, _) => OpenUrl(
+            "https://www.merriam-webster.com/dictionary/" + Uri.EscapeDataString(_term));
+        body.Children.Add(open);
+
+        card.Child = body;
+        return card;
     }
 
     private UIElement RenderEntry(DictionaryEntry entry)
@@ -722,6 +846,9 @@ public sealed class DictionaryLookupWindow : Window
         if (entry.Phrases.Count > 0)
         {
             AddSectionHeading(body, "Phrases and phrasal expressions");
+            body.Children.Add(MutedText(
+                "These are run-on phrases supplied with this dictionary entry; they are not the website's separate “Phrases Containing” index.",
+                10));
             foreach (var phrase in entry.Phrases)
             {
                 var phraseHeading = new WrapPanel { Margin = new Thickness(0, 5, 0, 2) };
