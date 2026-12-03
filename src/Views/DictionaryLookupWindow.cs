@@ -626,6 +626,16 @@ public sealed class DictionaryLookupWindow : Window
             heading.Children.Add(MutedText(homograph.ToString(), 11));
         if (!string.IsNullOrWhiteSpace(entry.PartOfSpeech))
             heading.Children.Add(MutedText(entry.PartOfSpeech, 12));
+        var sectionLabel = entry.Section switch
+        {
+            "geog" => "Geographical entry",
+            "biog" => "Biographical entry",
+            "idioms" => "Idioms and phrases",
+            "fw&p" => "Foreign words and phrases",
+            _ => ""
+        };
+        if (!string.IsNullOrWhiteSpace(sectionLabel))
+            heading.Children.Add(MutedText(" · " + sectionLabel, 11));
         body.Children.Add(heading);
 
         AddLabelLine(body, entry.Labels);
@@ -657,9 +667,11 @@ public sealed class DictionaryLookupWindow : Window
         AddWordForms(body, "Inflections", entry.Inflections);
         AddWordForms(body, "Related forms", entry.RelatedForms);
 
-        if (entry.QuickDefinitions.Count > 0)
+        // Merriam-Webster explicitly documents shortdef as an alternate short
+        // preview, not content to show alongside the full sense tree.
+        if (entry.Senses.Count == 0 && entry.QuickDefinitions.Count > 0)
         {
-            AddSectionHeading(body, "Quick definitions (API preview)");
+            AddSectionHeading(body, "Quick definitions");
             for (int i = 0; i < entry.QuickDefinitions.Count; i++)
             {
                 body.Children.Add(new TextBlock
@@ -730,12 +742,10 @@ public sealed class DictionaryLookupWindow : Window
         RenderParagraphs(body, "Synonym discussions", entry.SynonymNotes);
 
         if (!string.IsNullOrWhiteSpace(entry.Etymology))
-            AddSimpleSection(body, "Word origin", entry.Etymology);
+            AddSimpleSection(body, "Word History / Word Origin", entry.Etymology);
 
         if (!string.IsNullOrWhiteSpace(entry.FirstKnownUse))
             AddSimpleSection(body, "First known use", entry.FirstKnownUse);
-
-        RenderParagraphs(body, "Word History", entry.WordHistory);
 
         if (entry.Artwork is not null)
         {
