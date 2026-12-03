@@ -321,7 +321,10 @@ public partial class SettingsWindow : Window
     {
         MerriamWebsterKeyBox.Password =
             SecretStore.Unprotect(_settings.Current.MerriamWebsterKeyProtected) ?? "";
+        MerriamWebsterThesaurusKeyBox.Password =
+            SecretStore.Unprotect(_settings.Current.MerriamWebsterThesaurusKeyProtected) ?? "";
         UpdateMerriamWebsterKeyHint();
+        UpdateMerriamWebsterThesaurusKeyHint();
     }
 
     private void OnMerriamWebsterKeyChanged(object sender, RoutedEventArgs e) =>
@@ -331,20 +334,45 @@ public partial class SettingsWindow : Window
         MerriamWebsterKeyHint.Visibility = MerriamWebsterKeyBox.SecurePassword.Length == 0
             ? Visibility.Visible : Visibility.Collapsed;
 
+    private void OnMerriamWebsterThesaurusKeyChanged(object sender, RoutedEventArgs e) =>
+        UpdateMerriamWebsterThesaurusKeyHint();
+
+    private void UpdateMerriamWebsterThesaurusKeyHint() =>
+        MerriamWebsterThesaurusKeyHint.Visibility = MerriamWebsterThesaurusKeyBox.SecurePassword.Length == 0
+            ? Visibility.Visible : Visibility.Collapsed;
+
     private void OnMerriamWebsterKeyCommitted(object sender, RoutedEventArgs e) =>
+        CommitDictionaryKey();
+
+    private void OnMerriamWebsterThesaurusKeyCommitted(object sender, RoutedEventArgs e) =>
         CommitDictionaryKey();
 
     private void CommitDictionaryKey()
     {
         if (_suppressEvents) return;
 
-        string key = MerriamWebsterKeyBox.Password.Trim();
-        string current = SecretStore.Unprotect(_settings.Current.MerriamWebsterKeyProtected) ?? "";
-        if (string.Equals(key, current, StringComparison.Ordinal))
-            return;
+        string dictionaryKey = MerriamWebsterKeyBox.Password.Trim();
+        string thesaurusKey = MerriamWebsterThesaurusKeyBox.Password.Trim();
+        string currentDictionaryKey =
+            SecretStore.Unprotect(_settings.Current.MerriamWebsterKeyProtected) ?? "";
+        string currentThesaurusKey =
+            SecretStore.Unprotect(_settings.Current.MerriamWebsterThesaurusKeyProtected) ?? "";
 
-        _settings.Current.MerriamWebsterKeyProtected = SecretStore.Protect(key);
-        _settings.Save(_settings.Current);
+        bool changed = false;
+        if (!string.Equals(dictionaryKey, currentDictionaryKey, StringComparison.Ordinal))
+        {
+            _settings.Current.MerriamWebsterKeyProtected = SecretStore.Protect(dictionaryKey);
+            changed = true;
+        }
+
+        if (!string.Equals(thesaurusKey, currentThesaurusKey, StringComparison.Ordinal))
+        {
+            _settings.Current.MerriamWebsterThesaurusKeyProtected = SecretStore.Protect(thesaurusKey);
+            changed = true;
+        }
+
+        if (changed)
+            _settings.Save(_settings.Current);
     }
 
     private void OnGetMerriamWebsterKey(object sender, RoutedEventArgs e)
