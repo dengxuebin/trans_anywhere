@@ -10,15 +10,21 @@ using System.Windows.Automation.Text;
 namespace WinLens.Services.SelectionCapture;
 
 /// <summary>
-/// Captures an existing text selection from the focused Windows application through
-/// Microsoft UI Automation. This provider does not simulate Ctrl+C and does not change
-/// the clipboard.
+/// Captures an existing text selection through Microsoft UI Automation.
+/// Some applications (including SumatraPDF) expose their text provider on a
+/// child Document element rather than on the focused canvas element.
 /// </summary>
 public sealed class UiAutomationSelectionCapture
 {
     private readonly TimeSpan _timeout;
     private readonly int _maxParentDepth;
     private readonly int _maxTextLength;
+
+    private static readonly Condition DocumentCondition =
+        new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Document);
+
+    private static readonly Condition TextPatternAvailableCondition =
+        new PropertyCondition(AutomationElement.IsTextPatternAvailableProperty, true);
 
     public UiAutomationSelectionCapture(
         TimeSpan? timeout = null,
@@ -31,8 +37,9 @@ public sealed class UiAutomationSelectionCapture
     }
 
     /// <summary>
-    /// Reads a non-empty selection from the focused control or one of its ancestors.
-    /// A timeout or unsupported control returns null so another capture provider can run.
+    /// Reads a non-empty selection from the focused control, its ancestors, or
+    /// a text-provider descendant of those elements. A timeout or unsupported
+    /// control returns null so another capture provider can run.
     /// </summary>
     public async Task<SelectionCaptureResult?> TryCaptureAsync(
         CancellationToken cancellationToken = default)
@@ -95,10 +102,35 @@ public sealed class UiAutomationSelectionCapture
             if (selected is not null)
                 return selected;
 
+            // Several providers put the actual text container below the focused
+            // canvas/control. SumatraPDF's tree is Canvas -> Document (TextPattern).
+            selected = TryReadTextProviderDescendant(current, processId);
+            if (selected is not null)
+                return selected;
+
             current = GetControlParent(current);
         }
 
         return null;
+    }
+
+    private SelectionCaptureResult? TryReadTextProviderDescendant(
+        AutomationElement root,
+        int processId)
+    {
+        try
+        {
+            // Prefer a document provider (typical for PDF readers), then any
+            // descendant that advertises TextPattern.
+            AutomationElement? provider = root.FindFirst(TreeScope.Descendants, DocumentCondition);
+            provider ??= root.FindFirst(TreeScope.Descendants, TextPatternAvailableCondition);
+
+            return provider is null ? null : TryReadTextSelection(provider, processId);
+        }
+        catch (Exception ex) when (IsRecoverableAutomationException(ex))
+        {
+            return null;
+        }
     }
 
     private SelectionCaptureResult? TryReadTextSelection(
@@ -117,7 +149,7 @@ public sealed class UiAutomationSelectionCapture
                 return null;
 
             TextPatternRange[] ranges = textPattern.GetSelection();
-            if (ranges.Length == 0)
+            if (ranges is null || ranges.Length == 0)
                 return null;
 
             var textParts = new List<string>(ranges.Length);
