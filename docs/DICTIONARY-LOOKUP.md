@@ -29,8 +29,9 @@ The in-app lookup parses the structured JSON entry rather than displaying only t
 - Multiple pronunciations and audio links.
 - Variants, alternate headwords, inflected forms, and run-on forms / phrases.
 - Supplemental examples and top-level quotations, including author, source, and date attribution when supplied.
-- Usage discussions, synonym discussions, entry- and sense-level etymologies, and first-known-use dates. The app labels the Collegiate `et` and `date` material as Word History / Word Origin.
-- Cross-references, illustration links, and table links.
+- Usage discussions and synonym discussions, including the discussion's `sarefs` links to related synonym sections.
+- Entry- and sense-level etymologies, and first-known-use dates. The app labels the Collegiate `et` and `date` material as Word History / Word Origin.
+- Cognate / variant cross-references (`cxs`), directional cross-references (`dxnls`), illustration links, and table links.
 
 Some Merriam-Webster webpage modules are not part of the Collegiate Dictionary endpoint. In particular, the website's **Recent Examples on the Web** are automatically compiled from external online sources and are not the same as the API's curated entry examples / quotations. **Browse Nearby Words** is also a website navigation feature. The **Simple Definition** and **Kids Definition** areas can be sourced from other dictionary products (for example, Learner's / Elementary Dictionary), which are not requested by this two-key configuration. WinLens therefore links to the official web entry for content outside the supplied reference data; it does not fabricate those sections.
 
@@ -50,6 +51,7 @@ The separate Thesaurus tab calls the official Collegiate Thesaurus API. It retai
 - **Antonyms** (\`ant_list\`).
 - **Antonyms & Near Antonyms** (\`opp_list\`).
 - Word-specific subject / regional / usage labels and spelling variants.
+- Cognate / spelling cross-references in the dictionary and "see also" synonym-section links in Synonym Discussions.
 
 These word groups should not be flattened together. Merriam-Webster's online thesaurus presents different senses separately (for example, *alliance* “as in treaty”, “as in coalition”, and “as in partnership”). The app therefore renders separate sections for each sense and preserves the API's group boundaries.
 
