@@ -39,10 +39,9 @@ The API's `meta.section` identifies sections such as `alpha`, `biog`, `geog`, `i
 
 ## Thesaurus content shown
 
-The separate Thesaurus tab calls the official Collegiate Thesaurus API. It retains sense boundaries and separate word groups. Its synonym groups are also shown in the main Dictionary tab under **Synonyms of [headword]**, immediately after the dictionary entry results, so they are visible without switching tabs. When supplied, it displays:
+The **韦氏同义** tab calls the official Collegiate Thesaurus API and is the only place where Thesaurus results are displayed; the main **韦氏词典** tab contains only Collegiate Dictionary entries. The Thesaurus view uses **Synonyms of [headword]** as its entry heading, keeps different senses separate, and focuses on synonym / related-word groups rather than repeating the main dictionary entry. When supplied, it displays:
 
-- Headword and part of speech.
-- A short definition and verbal examples for each sense.
+- Part of speech and a brief sense definition to distinguish the meaning to which each synonym group belongs (not the full dictionary entry or usage examples).
 - **Synonyms & Similar Words** (\`syn_list\`).
 - **Synonyms & Near Synonyms** (\`sim_list\`).
 - **Related Words** (\`rel_list\`).
