@@ -16,20 +16,12 @@ permissions:
   contents: write
 
 env:
-  FILES: WinLens.exe WinLens-win-x64-standalone.zip WinLens-win-arm64.exe WinLens-win-arm64-standalone.zip
+  FILES: WinLens.exe WinLens-win-x64-standalone.zip
 
 jobs:
   build:
-    name: build (${{ matrix.rid }})
-    runs-on: ${{ matrix.runner }}
-    strategy:
-      fail-fast: true
-      matrix:
-        include:
-          - rid: win-x64
-            runner: windows-latest
-          - rid: win-arm64
-            runner: windows-11-arm
+    name: build (win-x64)
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
 
@@ -38,24 +30,22 @@ jobs:
           dotnet-version: '10.0.x'
 
       - name: Publish (framework-dependent, single file)
-        run: dotnet publish WinLens.csproj -c Release -r ${{ matrix.rid }} --self-contained false -p:PublishSingleFile=true -o publish-fd
+        run: dotnet publish WinLens.csproj -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -o publish-fd
 
       # Not single-file: WPF's native DLLs can't be bundled (see build.yml).
       - name: Publish (self-contained)
-        run: dotnet publish WinLens.csproj -c Release -r ${{ matrix.rid }} --self-contained true -o publish-sc
+        run: dotnet publish WinLens.csproj -c Release -r win-x64 --self-contained true -o publish-sc
 
       - name: Package
         shell: pwsh
         run: |
           New-Item -ItemType Directory dist | Out-Null
-          # The x64 exe keeps the plain name every release has used; arm64 says what it is.
-          $exe = if ("${{ matrix.rid }}" -eq "win-x64") { "WinLens.exe" } else { "WinLens-${{ matrix.rid }}.exe" }
-          Copy-Item publish-fd/WinLens.exe "dist/$exe"
-          Compress-Archive -Path publish-sc/* -DestinationPath "dist/WinLens-${{ matrix.rid }}-standalone.zip"
+          Copy-Item publish-fd/WinLens.exe "dist/WinLens.exe"
+          Compress-Archive -Path publish-sc/* -DestinationPath "dist/WinLens-win-x64-standalone.zip"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: dist-${{ matrix.rid }}
+          name: dist-win-x64
           path: dist/*
 
   release:
@@ -96,7 +86,6 @@ jobs:
             echo
             echo "**Install:** download \`WinLens.exe\` and run it. Needs the [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0)."
             echo "For no install at all, take \`WinLens-win-x64-standalone.zip\`, extract it and run \`WinLens.exe\` inside."
-            echo "Snapdragon / ARM devices: the \`win-arm64\` files."
             echo
             echo "---"
             echo
