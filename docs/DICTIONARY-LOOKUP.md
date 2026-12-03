@@ -8,6 +8,15 @@
 
 Dictionary lookup uses the same Windows UI Automation selection reader and clipboard fallback as selection translation.
 
+## Floating actions on text selection
+
+WinLens can show a small action bar next to selected text. When the active application reports a native text-selection change through UI Automation's TextPattern event, WinLens waits briefly for the selection to settle and then offers two actions:
+
+- **Translate selection** — uses the existing selection-translation backend and displays the translation popup.
+- **Look up selected word** — opens the existing dictionary popup with the selected word or short phrase.
+
+The action bar carries the text and selection bounds captured from the source application, so the action still works after clicking the bar moves focus away from that application. It does not replace the global shortcuts: applications that do not expose UI Automation TextPattern selection events can continue to use **Ctrl+Shift+Y** and **Ctrl+Shift+D**.
+
 ## Merriam-Webster API keys
 
 WinLens supports two separate Merriam-Webster reference APIs:
