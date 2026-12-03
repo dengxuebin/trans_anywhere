@@ -20,10 +20,10 @@ public sealed class UiAutomationSelectionCapture
     private readonly int _maxParentDepth;
     private readonly int _maxTextLength;
 
-    private static readonly Condition DocumentCondition =
+    private static readonly System.Windows.Automation.Condition DocumentCondition =
         new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Document);
 
-    private static readonly Condition TextPatternAvailableCondition =
+    private static readonly System.Windows.Automation.Condition TextPatternAvailableCondition =
         new PropertyCondition(AutomationElement.IsTextPatternAvailableProperty, true);
 
     public UiAutomationSelectionCapture(
