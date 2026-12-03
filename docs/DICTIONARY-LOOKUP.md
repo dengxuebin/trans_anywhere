@@ -23,18 +23,18 @@ Do not put both API keys into one field. The dictionary key is sent only to the 
 
 The in-app lookup parses the structured JSON entry rather than displaying only the \`shortdef\` field. When supplied by the Collegiate Dictionary API, the popup displays:
 
-- Separate headword / homograph entries and parts of speech, including any additional entry such as a geographical-name sense returned for the query.
+- Separate headword / homograph entries, parts of speech, and entry-section metadata. If the API marks an entry as `geog`, `biog`, `idioms`, or `fw&p`, WinLens labels that entry accordingly.
 - Main senses, divided senses, labels, definition text, and verbal illustrations.
+- The API's `shortdef` is used only as a compact fallback preview when no full sense tree is returned; it is not shown alongside complete definitions.
 - Multiple pronunciations and audio links.
 - Variants, alternate headwords, inflected forms, and run-on forms / phrases.
 - Supplemental examples and top-level quotations, including author, source, and date attribution when supplied.
-- Usage discussions, synonym discussions, entry- and sense-level etymologies, and first-known-use dates.
-- Word-history paragraphs when the API response contains them.
+- Usage discussions, synonym discussions, entry- and sense-level etymologies, and first-known-use dates. The app labels the Collegiate `et` and `date` material as Word History / Word Origin.
 - Cross-references, illustration links, and table links.
 
 Some Merriam-Webster webpage modules are not part of the Collegiate Dictionary endpoint. In particular, the website's **Recent Examples on the Web** are automatically compiled from external online sources and are not the same as the API's curated entry examples / quotations. **Browse Nearby Words** is also a website navigation feature. The **Simple Definition** and **Kids Definition** areas can be sourced from other dictionary products (for example, Learner's / Elementary Dictionary), which are not requested by this two-key configuration. WinLens therefore links to the official web entry for content outside the supplied reference data; it does not fabricate those sections.
 
-The Collegiate API can return geography-related entries as separate entries when they are present in the API response. Whether a geographical entry is returned for a particular query is determined by Merriam-Webster's data, not by WinLens.
+The API's `meta.section` identifies sections such as `alpha`, `biog`, `geog`, `idioms`, and `fw&p`. WinLens surfaces the non-alphabetical section labels when the API returns those entries. Whether a geographical or biographical entry is returned for a particular query is determined by Merriam-Webster's data, not by WinLens.
 
 ## Thesaurus content shown
 
