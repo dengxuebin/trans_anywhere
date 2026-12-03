@@ -17,6 +17,8 @@ WinLens can show a small action bar next to selected text. When the active appli
 
 The action bar carries the text and selection bounds captured from the source application, so the action still works after clicking the bar moves focus away from that application. It does not replace the global shortcuts: applications that do not expose UI Automation TextPattern selection events can continue to use **Ctrl+Shift+Y** and **Ctrl+Shift+D**.
 
+**SumatraPDF fallback:** because SumatraPDF exposes its PDF text through a custom UI Automation Document fragment, WinLens also checks the current selection after a left-button release inside SumatraPDF. This covers mouse-drag selection and double-click word selection even when the desktop-root UIA event subscription does not deliver the document event consistently. The fallback checks the selected range against the mouse-up location and prefers the exact text copied from SumatraPDF; it restores the clipboard snapshot after reading. Other applications continue to use UI Automation selection-change events.
+
 ## Merriam-Webster API keys
 
 WinLens supports two separate Merriam-Webster reference APIs:
