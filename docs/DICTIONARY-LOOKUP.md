@@ -89,6 +89,8 @@ The **韦氏官网** tab uses Microsoft Edge WebView2 to open the official dicti
 
 The browser profile is stored under the current Windows user's Local AppData in `WinLens/WebView2`. The PC needs the Microsoft Edge WebView2 Runtime (the SDK/control library is included by WinLens, but the browser runtime is installed separately). If it is unavailable, the tab shows an initialization error, keeps the external-browser fallback available, and provides a toolbar link to Microsoft's official runtime installer: https://developer.microsoft.com/microsoft-edge/webview2/.
 
+The lookup popup uses an opaque WPF window and the standard HWND-backed WebView2 control. This avoids hosting the browser inside the transparent layered window previously used by the popup, which could cause blank rendering or input/hit-testing problems. The WebView2 control is initialized only when the user selects the **韦氏官网** tab.
+
 Merriam-Webster's terms permit display/print/download only for personal, non-commercial use and prohibit data mining, robots, screen scraping, and similar extraction without express written consent. Do not use the embedded site for commercial distribution or automated content collection; review the current terms before distribution: https://www.merriam-webster.com/terms-of-use. <Cite refs={["turn852336view0"]}/>
 
 ## 朗曼官网（Longman）
@@ -98,6 +100,10 @@ The **朗曼官网** tab provides a direct link to the selected headword in Pear
 https://www.ldoceonline.com
 
 It opens in the user's default browser. It is not embedded in WebView2 because Pearson's current Acceptable Use Policy prohibits framing/enclosing any part of the Services, and prohibits automated access or extraction without prior written consent. Embedding the page in a WinLens control would conflict with that policy. Showing Longman definitions directly inside WinLens would require Pearson's prior written authorization or an authorized data feed. <Cite refs={["turn852336view1"]}/>
+
+## Global hotkey troubleshooting
+
+WinLens is a single-instance tray application. When updating, exit the previous WinLens process from its tray menu before starting the new build. The app now detects an already-running older process and displays a message instead of launching a second copy that would fail to acquire global hotkeys. The tray-menu shortcut hint shows **快捷键未注册** when Windows rejects a registration; the startup notification includes the registration error.
 
 ## SumatraPDF selection accuracy
 
