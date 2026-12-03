@@ -31,11 +31,11 @@ public sealed class SelectionActionWindow : Window
         _anchor = selection.Bounds;
 
         Title = "WinLens selection actions";
-        Width = 360;
+        Width = 390;
         Height = 54;
-        MinWidth = 360;
+        MinWidth = 390;
         MinHeight = 54;
-        MaxWidth = 360;
+        MaxWidth = 390;
         MaxHeight = 54;
         WindowStartupLocation = WindowStartupLocation.Manual;
         WindowStyle = WindowStyle.None;
