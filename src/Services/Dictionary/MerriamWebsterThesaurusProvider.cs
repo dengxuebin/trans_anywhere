@@ -323,7 +323,7 @@ public sealed class MerriamWebsterThesaurusProvider
             var tag = node[0].GetString();
             var value = node[1];
 
-            if (tag is "text" or "t" && value.ValueKind == JsonValueKind.String)
+            if ((tag is "text" or "t") && value.ValueKind == JsonValueKind.String)
             {
                 output.Append(' ').Append(CleanMarkup(value.GetString() ?? ""));
                 return;
