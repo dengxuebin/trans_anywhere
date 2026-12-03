@@ -1,4 +1,6 @@
 using System;
+using System.Diagnostics;
+using System.Threading;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
@@ -23,6 +25,8 @@ public partial class App : Application
     private static readonly string CrashLog = Path.Combine(LogDir, "crash.log");
 
     private MainWindow? _main;
+    private Mutex? _instanceMutex;
+    private bool _ownsInstanceMutex;
 
     static App()
     {
@@ -36,6 +40,43 @@ public partial class App : Application
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+
+        // Old versions did not enforce single-instance operation. Detect an already
+        // running WinLens process before creating a second tray icon that would lose
+        // its RegisterHotKey calls to the first instance.
+        try
+        {
+            var otherInstance = Process.GetProcessesByName("WinLens")
+                .FirstOrDefault(process => process.Id != Environment.ProcessId);
+            if (otherInstance is not null)
+            {
+                MessageBox.Show(
+                    "WinLens is already running (PID " + otherInstance.Id + ").\n\n" +
+                    "To use this version, right-click the existing WinLens tray icon, choose Exit, " +
+                    "then launch WinLens again.",
+                    "WinLens is already running",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Information);
+                Shutdown();
+                return;
+            }
+        }
+        catch (System.ComponentModel.Win32Exception)
+        {
+            // Mutex protection below still prevents a duplicate new-version instance.
+        }
+
+        _instanceMutex = new Mutex(initiallyOwned: true, name: @"Local\\WinLens.SingleInstance", createdNew: out _ownsInstanceMutex);
+        if (!_ownsInstanceMutex)
+        {
+            MessageBox.Show(
+                "WinLens is already running. Exit the existing tray application before starting this copy.",
+                "WinLens is already running",
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
+            Shutdown();
+            return;
+        }
 
         // Capture every escape route so a crash leaves a trace instead of vanishing
         // silently (the app otherwise writes no log on failure).
@@ -115,6 +156,12 @@ public partial class App : Application
     protected override void OnExit(ExitEventArgs e)
     {
         _main?.Dispose();
+        if (_ownsInstanceMutex)
+        {
+            try { _instanceMutex?.ReleaseMutex(); }
+            catch (ApplicationException) { /* ownership already released */ }
+        }
+        _instanceMutex?.Dispose();
         base.OnExit(e);
     }
 }
