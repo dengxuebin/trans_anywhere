@@ -474,10 +474,18 @@ public sealed class DictionaryLookupWindow : Window
                     string.Join(", ", sense.SynonymCrossReferences));
         }
 
-        if (entry.Senses.Count == 0)
+        bool hasSenseSpecificWords = entry.Senses.Any(sense =>
+            sense.Synonyms.Count > 0 ||
+            sense.SimilarWords.Count > 0 ||
+            sense.RelatedWords.Count > 0 ||
+            sense.Phrases.Count > 0 ||
+            sense.NearAntonyms.Count > 0 ||
+            sense.Antonyms.Count > 0 ||
+            sense.Opposites.Count > 0);
+        if (!hasSenseSpecificWords)
         {
-            AddWordGroups(body, entry.AllSynonyms, "Synonyms");
-            AddWordGroups(body, entry.AllAntonyms, "Antonyms");
+            AddWordGroups(body, entry.AllSynonyms, "Synonyms (entry index)");
+            AddWordGroups(body, entry.AllAntonyms, "Antonyms (entry index)");
         }
 
         var online = MakeButton("Open full online thesaurus entry", 250);
@@ -634,6 +642,22 @@ public sealed class DictionaryLookupWindow : Window
         AddWordForms(body, "Variants", entry.Variants);
         AddWordForms(body, "Inflections", entry.Inflections);
         AddWordForms(body, "Related forms", entry.RelatedForms);
+
+        if (entry.QuickDefinitions.Count > 0)
+        {
+            AddSectionHeading(body, "Quick definitions (API preview)");
+            for (int i = 0; i < entry.QuickDefinitions.Count; i++)
+            {
+                body.Children.Add(new TextBlock
+                {
+                    Text = $"{i + 1}. {entry.QuickDefinitions[i]}",
+                    Foreground = MainText,
+                    FontSize = 12,
+                    TextWrapping = TextWrapping.Wrap,
+                    Margin = new Thickness(0, 1, 0, 3)
+                });
+            }
+        }
 
         if (entry.Senses.Count > 0)
         {
