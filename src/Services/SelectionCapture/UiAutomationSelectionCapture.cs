@@ -139,6 +139,11 @@ public sealed class UiAutomationSelectionCapture
     {
         try
         {
+            // Descendant searches must not accidentally consume a provider hosted by
+            // another process (for example, an embedded accessibility surface).
+            if (element.Current.ProcessId != processId)
+                return null;
+
             if (!element.TryGetCurrentPattern(TextPattern.Pattern, out var patternObject) ||
                 patternObject is not TextPattern textPattern)
             {
