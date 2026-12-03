@@ -29,6 +29,7 @@ public partial class MainWindow : Window, IDisposable
     private readonly OcrService _ocr = new();
     private readonly TranslationService _translator = new();
     private readonly UiAutomationSelectionCapture _selectionCapture = new();
+    private readonly ClipboardSelectionCapture _clipboardSelectionCapture = new();
     private GlobalHotkey? _hotkey;
     private GlobalHotkey? _regionHotkey;
     private GlobalHotkey? _selectionHotkey;
@@ -265,6 +266,7 @@ public partial class MainWindow : Window, IDisposable
         try
         {
             var selected = await _selectionCapture.TryCaptureAsync();
+            selected ??= await _clipboardSelectionCapture.TryCaptureAsync();
             if (selected is null)
             {
                 Tray.ShowBalloonTip(
