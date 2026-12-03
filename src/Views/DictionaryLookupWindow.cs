@@ -305,6 +305,12 @@ public sealed class DictionaryLookupWindow : Window
             _merriamWebView.CoreWebView2?.Source ?? BuildMerriamWebsterUrl());
         websiteToolbar.Children.Add(openExternal);
 
+        var installRuntime = MakeButton("安装 WebView2 Runtime", 142);
+        installRuntime.ToolTip = "打开微软官方 WebView2 Runtime 下载页面";
+        installRuntime.Click += (_, _) => OpenUrl(
+            "https://developer.microsoft.com/microsoft-edge/webview2/");
+        websiteToolbar.Children.Add(installRuntime);
+
         DockPanel.SetDock(websiteToolbar, Dock.Top);
         websiteLayout.Children.Add(websiteToolbar);
 
