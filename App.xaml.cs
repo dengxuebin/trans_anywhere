@@ -46,27 +46,31 @@ public partial class App : Application
         // its RegisterHotKey calls to the first instance.
         try
         {
-            var otherInstance = Process.GetProcessesByName("WinLens")
-                .FirstOrDefault(process => process.Id != Environment.ProcessId);
-            if (otherInstance is not null)
+            foreach (var process in Process.GetProcessesByName("WinLens"))
             {
-                MessageBox.Show(
-                    "WinLens is already running (PID " + otherInstance.Id + ").\n\n" +
-                    "To use this version, right-click the existing WinLens tray icon, choose Exit, " +
-                    "then launch WinLens again.",
-                    "WinLens is already running",
-                    MessageBoxButton.OK,
-                    MessageBoxImage.Information);
-                Shutdown();
-                return;
+                using (process)
+                {
+                    if (process.Id == Environment.ProcessId)
+                        continue;
+
+                    MessageBox.Show(
+                        "WinLens is already running (PID " + process.Id + ").\n\n" +
+                        "To use this version, right-click the existing WinLens tray icon, choose Exit, " +
+                        "then launch WinLens again.",
+                        "WinLens is already running",
+                        MessageBoxButton.OK,
+                        MessageBoxImage.Information);
+                    Shutdown();
+                    return;
+                }
             }
         }
-        catch (System.ComponentModel.Win32Exception)
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
         {
             // Mutex protection below still prevents a duplicate new-version instance.
         }
 
-        _instanceMutex = new Mutex(initiallyOwned: true, name: @"Local\\WinLens.SingleInstance", createdNew: out _ownsInstanceMutex);
+        _instanceMutex = new Mutex(initiallyOwned: true, name: @"Local\WinLens.SingleInstance", createdNew: out _ownsInstanceMutex);
         if (!_ownsInstanceMutex)
         {
             MessageBox.Show(
