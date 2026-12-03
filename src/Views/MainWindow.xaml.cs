@@ -442,6 +442,12 @@ public partial class MainWindow : Window, IDisposable
                 _selectionPopup = null;
                 await Task.Delay(100);
             }
+            if (_dictionaryPopup is { IsVisible: true })
+            {
+                _dictionaryPopup.Close();
+                _dictionaryPopup = null;
+                await Task.Delay(100);
+            }
 
             // A still-open overlay must not end up in the new screenshot — we'd OCR our
             // own translation. Close it and give it a beat to leave the screen.
@@ -627,7 +633,9 @@ public partial class MainWindow : Window, IDisposable
         _hotkey?.Dispose();
         _regionHotkey?.Dispose();
         _selectionHotkey?.Dispose();
+        _dictionaryHotkey?.Dispose();
         _selectionPopup?.Close();
+        _dictionaryPopup?.Close();
         _translator.Dispose();
         Tray.Dispose();
     }
