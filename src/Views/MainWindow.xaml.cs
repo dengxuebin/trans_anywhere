@@ -356,46 +356,41 @@ public partial class MainWindow : Window, IDisposable
         if (_busy || _settingsWindow is { IsVisible: true })
             return;
 
-        var uiAutomationSelection = await _selectionCapture.TryCaptureAsync();
-        if (uiAutomationSelection is null ||
-            uiAutomationSelection.ProcessId != processId ||
-            string.IsNullOrWhiteSpace(uiAutomationSelection.Text))
+        // Resolve the element under the actual mouse-up point. Sumatra's Document
+        // provider is a custom UIA fragment and may not be the focused element.
+        // Requiring a Document ancestor also prevents toolbar/tab clicks from
+        // reusing a previous PDF selection.
+        var pointCapture = await _selectionCapture.TryCaptureAtPointAsync(
+            mousePoint, processId);
+        if (!pointCapture.IsDocument)
         {
             CloseSelectionActionPopup();
             return;
         }
 
-        // Do not resurrect a stale selection when the user clicked elsewhere in
-        // the Sumatra window (toolbar, tabs, scrollbars, etc.).
-        Rect? bounds = uiAutomationSelection.Bounds;
-        if (bounds is Rect selectedBounds)
-        {
-            selectedBounds.Inflate(24, 24);
-            if (!selectedBounds.Contains(mousePoint))
-            {
-                CloseSelectionActionPopup();
-                return;
-            }
-        }
-
-        // Sumatra's UIA range can occasionally lag behind the visible text selection.
-        // Ctrl+C gives the exact selected string; ClipboardSelectionCapture restores
-        // the user's previous clipboard contents after reading it.
+        // Attempt clipboard capture even when UIA returned no selected range.
+        // The previous implementation returned early on a null UIA result, so its
+        // Ctrl+C fallback was never reached for precisely those Sumatra selections
+        // where it was needed most.
         var copiedSelection = await _clipboardSelectionCapture.TryCaptureAsync(
             expectedProcessId: processId);
 
-        SelectionCaptureResult selected = copiedSelection is not null
-            ? copiedSelection with { Bounds = bounds }
+        var uiAutomationSelection = pointCapture.Selection;
+        SelectionCaptureResult? selected = copiedSelection is not null
+            ? copiedSelection with { Bounds = uiAutomationSelection?.Bounds }
             : uiAutomationSelection;
 
-        if (selected.Bounds is null)
-            selected = selected with { Bounds = new Rect(mousePoint.X, mousePoint.Y, 1, 1) };
-
-        if (string.IsNullOrWhiteSpace(selected.Text))
+        if (selected is null || string.IsNullOrWhiteSpace(selected.Text))
         {
             CloseSelectionActionPopup();
             return;
         }
+
+        // The point hit-test above establishes that the pointer is in the PDF
+        // document. Use the range geometry for placement when available, otherwise
+        // anchor the action bar at the mouse-up point.
+        if (selected.Bounds is null)
+            selected = selected with { Bounds = new Rect(mousePoint.X, mousePoint.Y, 1, 1) };
 
         OnTextSelectionChanged(selected);
     }
