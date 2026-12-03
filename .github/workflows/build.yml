@@ -41,9 +41,10 @@ jobs:
       - name: Build (Release)
         run: dotnet build --configuration Release --no-restore -r win-x64
 
-      # Framework-dependent: small (~25 MB) but needs the .NET 10 Desktop Runtime.
+      # Framework-dependent: needs the .NET 10 Desktop Runtime. Include native DLLs
+      # in the single-file bundle and extract them at launch (WebView2Loader.dll is native).
       - name: Publish (framework-dependent)
-        run: dotnet publish WinLens.csproj -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -o publish-fd
+        run: dotnet publish WinLens.csproj -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o publish-fd
 
       # Self-contained: no runtime install needed. NOT single-file — WPF's native
       # DLLs (PresentationNative, wpfgfx, D3DCompiler, ...) can't be embedded in a
