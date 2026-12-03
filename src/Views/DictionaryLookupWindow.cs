@@ -491,9 +491,7 @@ public sealed class DictionaryLookupWindow : Window
         AddThesaurusGroups(body, "Antonyms", sense.Antonyms);
         AddThesaurusGroups(body, "Antonyms & Near Antonyms", sense.Opposites);
 
-        if (sense.SynonymCrossReferences.Count > 0)
-            AddSimpleSection(body, "Synonym cross-references",
-                string.Join(", ", sense.SynonymCrossReferences));
+        AddThesaurusReferences(body, "Synonym cross-references", sense.SynonymCrossReferences);
 
         foreach (var subSense in sense.SubSenses)
         {
@@ -533,10 +531,35 @@ public sealed class DictionaryLookupWindow : Window
                     label += " (" + string.Join(", ", word.Labels) + ")";
                 if (word.Variants.Count > 0)
                     label += " [" + string.Join("; ", word.Variants) + "]";
-                wrap.Children.Add(MutedText(label, 12));
+                var wordText = MutedText(label, 12);
+                wordText.Margin = new Thickness(0, 0, 12, 4);
+                wrap.Children.Add(wordText);
             }
             body.Children.Add(wrap);
         }
+    }
+
+    private static void AddThesaurusReferences(
+        StackPanel body,
+        string heading,
+        System.Collections.Generic.IReadOnlyList<string> references)
+    {
+        if (references.Count == 0)
+            return;
+
+        AddSectionHeading(body, heading);
+        var wrap = new WrapPanel();
+        foreach (var reference in references)
+        {
+            var term = reference.Split(':')[0];
+            var link = MakeButton(reference, Math.Min(220, Math.Max(80, reference.Length * 8)));
+            link.Height = 25;
+            link.Margin = new Thickness(2, 0, 4, 3);
+            link.Click += (_, _) => OpenUrl(
+                "https://www.merriam-webster.com/thesaurus/" + Uri.EscapeDataString(term));
+            wrap.Children.Add(link);
+        }
+        body.Children.Add(wrap);
     }
 
     private static void AddWordGroups(StackPanel body, System.Collections.Generic.IReadOnlyList<string> words, string heading)
