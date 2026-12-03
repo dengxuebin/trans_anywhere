@@ -4,7 +4,7 @@
 
 1. Select an English word or short phrase in an application.
 2. Press \`Ctrl+Shift+D\`, or choose **Look up selected word** from the WinLens tray menu.
-3. Switch between **Merriam-Webster**, **Thesaurus**, and **朗曼**.
+3. Switch between **韦氏词典**, **韦氏同义**, **韦氏官网**, and **朗曼官网**.
 
 Dictionary lookup uses the same Windows UI Automation selection reader and clipboard fallback as selection translation.
 
@@ -83,13 +83,21 @@ If a request still times out:
 
 The app does not write either key into its logs or expose it in the error text.
 
-## 朗曼（Longman）
+## 韦氏官网（Merriam-Webster）
 
-The **朗曼** tab opens the selected headword in Pearson's official Longman Dictionary of Contemporary English online service:
+The **韦氏官网** tab uses Microsoft Edge WebView2 to open the official dictionary page for the selected headword directly inside the WinLens popup. It provides back, forward, refresh, an address bar, and an option to open the current page in the default browser. WinLens does not scrape, parse, copy, or archive webpage content.
+
+The browser profile is stored under the current Windows user's Local AppData in `WinLens/WebView2`. The PC needs the Microsoft Edge WebView2 Runtime. If it is unavailable, the tab shows an initialization error and keeps the external-browser fallback available.
+
+Merriam-Webster's terms permit display/print/download only for personal, non-commercial use and prohibit data mining, robots, screen scraping, and similar extraction without express written consent. Do not use the embedded site for commercial distribution or automated content collection; review the current terms before distribution: https://www.merriam-webster.com/terms-of-use. <Cite refs={["turn852336view0"]}/>
+
+## 朗曼官网（Longman）
+
+The **朗曼官网** tab provides a direct link to the selected headword in Pearson's official Longman Dictionary of Contemporary English online service:
 
 https://www.ldoceonline.com
 
-WinLens launches the official entry in the user's default browser. It does not embed/frame the Pearson service, scrape its pages, or copy Longman dictionary text into the application. Pearson's current terms prohibit framing/enclosing the service and automated extraction without prior permission. Showing Longman definitions directly inside WinLens would require Pearson's prior written authorization or an authorized data feed.
+It opens in the user's default browser. It is not embedded in WebView2 because Pearson's current Acceptable Use Policy prohibits framing/enclosing any part of the Services, and prohibits automated access or extraction without prior written consent. Embedding the page in a WinLens control would conflict with that policy. Showing Longman definitions directly inside WinLens would require Pearson's prior written authorization or an authorized data feed. <Cite refs={["turn852336view1"]}/>
 
 ## SumatraPDF selection accuracy
 
@@ -104,5 +112,5 @@ For now, CI and release workflows publish Windows x64 only. ARM64 build and rele
 - Looks up words and short phrases (up to 100 characters).
 - Collegiate Dictionary API and Collegiate Thesaurus API use separate user-provided API keys.
 - The popup renders the structured reference data available from those APIs; it is not a pixel-for-pixel mirror of every module on Merriam-Webster's public website.
-- **朗曼** opens the matching official online entry in the default browser.
+- **朗曼官网** opens the matching official online entry in the default browser; the **韦氏官网** tab offers in-app WebView2 browsing.
 - The dictionary hotkey is currently fixed to \`Ctrl+Shift+D\`.
