@@ -27,3 +27,7 @@ dotnet restore
 dotnet build -c Release
 dotnet test tests/WinLens.Core.Tests/WinLens.Core.Tests.csproj -c Release
 ```
+
+## GitHub Actions
+
+On a fork, enable Actions in the repository's **Actions** tab before relying on CI. If the pull request was opened while Actions were disabled, enabling workflows may not retroactively start a run for that existing commit; a subsequent push to the pull-request branch will generate a new `pull_request` synchronization event. Check the pull request's **Checks** section and confirm all required jobs pass before merging.
