@@ -311,7 +311,7 @@ public sealed class MerriamWebsterDictionaryProvider
             var tag = node[0].GetString();
             var value = node[1];
 
-            if (tag is "text" or "t" && value.ValueKind == JsonValueKind.String)
+            if ((tag is "text" or "t") && value.ValueKind == JsonValueKind.String)
             {
                 text.Append(' ').Append(CleanMarkup(value.GetString() ?? ""));
                 return;
@@ -545,7 +545,7 @@ public sealed class MerriamWebsterDictionaryProvider
 
         if (node.GetArrayLength() >= 2 && node[0].ValueKind == JsonValueKind.String)
         {
-            if (node[0].GetString() is "text" or "t" && node[1].ValueKind == JsonValueKind.String)
+            if ((node[0].GetString() is "text" or "t") && node[1].ValueKind == JsonValueKind.String)
                 output.Append(' ').Append(CleanMarkup(node[1].GetString() ?? ""));
             return;
         }
