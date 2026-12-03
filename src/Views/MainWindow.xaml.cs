@@ -254,8 +254,8 @@ public partial class MainWindow : Window, IDisposable
 
     /// <summary>
     /// Captures the active application's native text selection and sends it through the
-    /// existing translation backend. Unsupported controls fall back to the existing region
-    /// OCR workflow via the Ctrl+Shift+R shortcut.
+    /// existing translation backend. If UI Automation cannot read the selection, try the
+    /// clipboard-copy fallback before directing the user to region OCR.
     /// </summary>
     private async Task RunTranslateSelectionAsync()
     {
@@ -271,7 +271,7 @@ public partial class MainWindow : Window, IDisposable
             {
                 Tray.ShowBalloonTip(
                     "WinLens",
-                    "No accessible text selection was found. Use Ctrl+Shift+R to translate a screen region instead.",
+                    "Could not read selected text. Try selecting text again, or use Ctrl+Shift+R for region OCR.",
                     BalloonIcon.Info);
                 return;
             }
