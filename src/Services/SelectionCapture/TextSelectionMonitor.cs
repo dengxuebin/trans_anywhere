@@ -52,7 +52,7 @@ public sealed class TextSelectionMonitor : IDisposable
                 Automation.AddAutomationEventHandler(
                     TextPattern.TextSelectionChangedEvent,
                     AutomationElement.RootElement,
-                    TreeScope.Descendants,
+                    TreeScope.Subtree,
                     _handler);
                 error = null;
                 return true;
