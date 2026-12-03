@@ -91,6 +91,10 @@ https://www.ldoceonline.com
 
 WinLens launches the official entry in the user's default browser. It does not embed/frame the Pearson service, scrape its pages, or copy Longman dictionary text into the application. Pearson's current terms prohibit framing/enclosing the service and automated extraction without prior permission. Showing Longman definitions directly inside WinLens would require Pearson's prior written authorization or an authorized data feed.
 
+## SumatraPDF selection accuracy
+
+For dictionary lookup in SumatraPDF, WinLens prefers the text copied from the active PDF selection over the UI Automation TextPattern result. The UI Automation value remains a fallback if the copy operation is unavailable. The copy fallback waits for Ctrl, Shift, and the triggering hotkey key (D or Y) to be released, and verifies that the foreground process is still the same process that exposed the UI Automation selection. Hover over the lookup status line to see whether the query came from Clipboard copy or Windows UI Automation.
+
 ## Windows build targets
 
 For now, CI and release workflows publish Windows x64 only. ARM64 build and release jobs are paused.
