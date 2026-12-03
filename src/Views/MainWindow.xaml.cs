@@ -9,6 +9,7 @@ using WinLens.Layout;
 using WinLens.Models;
 using WinLens.Native;
 using WinLens.Services;
+using WinLens.Services.SelectionCapture;
 using WinLens.Services.Translation;
 using DRectangle = System.Drawing.Rectangle;
 
@@ -22,12 +23,17 @@ public partial class MainWindow : Window, IDisposable
     private const int RegionHotkeyId     = 0xB002;
     // Esc while the spinner shows; registered only for that moment (see RunTranslateAsync).
     private const int CancelHotkeyId     = 0xB003;
+    private const int SelectionHotkeyId  = 0xB004;
 
     private readonly SettingsService _settings = new();
     private readonly OcrService _ocr = new();
     private readonly TranslationService _translator = new();
+    private readonly UiAutomationSelectionCapture _selectionCapture = new();
     private GlobalHotkey? _hotkey;
     private GlobalHotkey? _regionHotkey;
+    private GlobalHotkey? _selectionHotkey;
+    private SelectionTranslationWindow? _selectionPopup;
+    private bool _selectionHotkeyLive;
     // Whether Windows accepted each shortcut; the tray menu only advertises live ones.
     private bool _hotkeyLive;
     private bool _regionHotkeyLive;
@@ -65,6 +71,9 @@ public partial class MainWindow : Window, IDisposable
                 $"The {dead} already in use by another app. Change it in WinLens settings, "
                 + "or use this tray menu.", BalloonIcon.Warning);
         }
+
+        if (!_selectionHotkeyLive)
+            Tray.ShowBalloonTip("WinLens", "The selection shortcut Ctrl+Shift+Y is already in use. Use the tray menu instead.", BalloonIcon.Warning);
 
         if (_settings.HotkeysWereReset)
             Tray.ShowBalloonTip("WinLens",
@@ -105,6 +114,7 @@ public partial class MainWindow : Window, IDisposable
     {
         _hotkey?.Dispose();
         _regionHotkey?.Dispose();
+        _selectionHotkey?.Dispose();
 
         var s = _settings.Current;
 
@@ -114,8 +124,15 @@ public partial class MainWindow : Window, IDisposable
         _regionHotkey = new GlobalHotkey(this, RegionHotkeyId);
         _regionHotkey.Pressed += OnRegionHotkey;
 
+        _selectionHotkey = new GlobalHotkey(this, SelectionHotkeyId);
+        _selectionHotkey.Pressed += OnSelectionHotkey;
+
         _hotkeyLive = TryRegister(_hotkey, s.HotkeyModifiers, s.HotkeyKey);
         _regionHotkeyLive = TryRegister(_regionHotkey, s.RegionHotkeyModifiers, s.RegionHotkeyKey);
+        // Deliberately distinct from the existing full-screen and region shortcuts.
+        // A configurable binding will be added to Settings in a later pass.
+        _selectionHotkeyLive = TryRegister(
+            _selectionHotkey, HotkeyModifiers.Control | HotkeyModifiers.Shift, Key.Y);
         return (_hotkeyLive, _regionHotkeyLive);
     }
 
@@ -185,15 +202,20 @@ public partial class MainWindow : Window, IDisposable
 
         _hotkey?.Dispose();
         _regionHotkey?.Dispose();
+        _selectionHotkey?.Dispose();
         _hotkey = null;
         _regionHotkey = null;
+        _selectionHotkey = null;
         _hotkeyLive = false;
         _regionHotkeyLive = false;
+        _selectionHotkeyLive = false;
     }
 
     private async void OnFullScreenHotkey() => await RunTranslateAsync(regionSelect: false);
 
     private async void OnRegionHotkey() => await RunTranslateAsync(regionSelect: true);
+
+    private async void OnSelectionHotkey() => await RunTranslateSelectionAsync();
 
     // ---------------- Entry points ----------------
 
@@ -217,6 +239,7 @@ public partial class MainWindow : Window, IDisposable
             ? HotkeyText.Format(s.HotkeyModifiers, s.HotkeyKey) : "";
         TranslateRegionItem.InputGestureText = _regionHotkeyLive
             ? HotkeyText.Format(s.RegionHotkeyModifiers, s.RegionHotkeyKey) : "";
+        TranslateSelectionItem.InputGestureText = _selectionHotkeyLive ? "Ctrl+Shift+Y" : "";
     }
 
     private async void OnTranslateNow(object sender, RoutedEventArgs e)
@@ -224,6 +247,64 @@ public partial class MainWindow : Window, IDisposable
 
     private async void OnTranslateRegion(object sender, RoutedEventArgs e)
         => await RunTranslateAsync(regionSelect: true);
+
+    private async void OnTranslateSelection(object sender, RoutedEventArgs e)
+        => await RunTranslateSelectionAsync();
+
+    /// <summary>
+    /// Captures the active application's native text selection and sends it through the
+    /// existing translation backend. Unsupported controls fall back to the existing region
+    /// OCR workflow via the Ctrl+Shift+R shortcut.
+    /// </summary>
+    private async Task RunTranslateSelectionAsync()
+    {
+        if (_busy)
+            return;
+
+        _busy = true;
+        try
+        {
+            var selected = await _selectionCapture.TryCaptureAsync();
+            if (selected is null)
+            {
+                Tray.ShowBalloonTip(
+                    "WinLens",
+                    "No accessible text selection was found. Use Ctrl+Shift+R to translate a screen region instead.",
+                    BalloonIcon.Info);
+                return;
+            }
+
+            _selectionPopup?.Close();
+            var popup = new SelectionTranslationWindow(selected.Text, selected.Bounds);
+            _selectionPopup = popup;
+            popup.Closed += (_, _) =>
+            {
+                if (ReferenceEquals(_selectionPopup, popup))
+                    _selectionPopup = null;
+            };
+            popup.ShowNearSelection();
+
+            try
+            {
+                var translated = await _translator.TranslateAsync(
+                    selected.Text,
+                    _settings.Current.TargetLanguage);
+                popup.SetTranslation(translated);
+            }
+            catch (Exception ex)
+            {
+                popup.SetError(ex.Message);
+            }
+        }
+        catch (Exception ex)
+        {
+            Tray.ShowBalloonTip("WinLens", $"Selection translation failed: {ex.Message}", BalloonIcon.Error);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
 
     private void OpenSettings()
     {
@@ -271,6 +352,14 @@ public partial class MainWindow : Window, IDisposable
         GlobalHotkey? escape = null;
         try
         {
+            // Close the native-selection popup too, so OCR never captures our own UI.
+            if (_selectionPopup is { IsVisible: true })
+            {
+                _selectionPopup.Close();
+                _selectionPopup = null;
+                await Task.Delay(100);
+            }
+
             // A still-open overlay must not end up in the new screenshot — we'd OCR our
             // own translation. Close it and give it a beat to leave the screen.
             if (_overlay != null)
@@ -454,6 +543,8 @@ public partial class MainWindow : Window, IDisposable
     {
         _hotkey?.Dispose();
         _regionHotkey?.Dispose();
+        _selectionHotkey?.Dispose();
+        _selectionPopup?.Close();
         _translator.Dispose();
         Tray.Dispose();
     }
