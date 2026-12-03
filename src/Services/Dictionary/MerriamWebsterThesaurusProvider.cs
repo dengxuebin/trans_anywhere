@@ -17,13 +17,6 @@ namespace WinLens.Services.Dictionary;
 /// </summary>
 public sealed class MerriamWebsterThesaurusProvider
 {
-    private static readonly HttpClient Http = new()
-    {
-        Timeout = TimeSpan.FromSeconds(15)
-    };
-
-    private const string ApiRoot = "https://www.dictionaryapi.com/api/v3/references/thesaurus/json/";
-
     public async Task<ThesaurusLookupResponse> LookupAsync(
         string word,
         string apiKey,
@@ -37,29 +30,9 @@ public sealed class MerriamWebsterThesaurusProvider
         if (apiKey.Length == 0)
             throw new InvalidOperationException("Add your Merriam-Webster Collegiate Thesaurus API key in WinLens Settings.");
 
-        var url = ApiRoot + Uri.EscapeDataString(word) + "?key=" + Uri.EscapeDataString(apiKey);
-        using var request = new HttpRequestMessage(HttpMethod.Get, url);
-        request.Headers.UserAgent.ParseAdd("WinLens/1.0 (thesaurus lookup)");
-
-        using var response = await Http.SendAsync(
-            request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
-
-        if (!response.IsSuccessStatusCode)
-        {
-            var message = response.StatusCode switch
-            {
-                System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden =>
-                    "Merriam-Webster rejected the Thesaurus API key. Check that you selected Collegiate Thesaurus.",
-                System.Net.HttpStatusCode.TooManyRequests =>
-                    "The Merriam-Webster Thesaurus API query limit may have been reached. Try again later.",
-                _ => $"Merriam-Webster Thesaurus returned HTTP {(int)response.StatusCode}."
-            };
-            throw new InvalidOperationException(message);
-        }
-
-        await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-        using var document = await JsonDocument.ParseAsync(
-            stream, cancellationToken: cancellationToken).ConfigureAwait(false);
+        using var document = await MerriamWebsterApiClient.GetJsonAsync(
+            "thesaurus", word, apiKey, "Collegiate Thesaurus", cancellationToken)
+            .ConfigureAwait(false);
         return ParseResponse(document.RootElement);
     }
 
