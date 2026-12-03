@@ -33,13 +33,13 @@ The in-app lookup parses the structured JSON entry rather than displaying only t
 - Entry- and sense-level etymologies, and first-known-use dates. The app labels the Collegiate `et` and `date` material as Word History / Word Origin.
 - Cognate / variant cross-references (`cxs`), directional cross-references (`dxnls`), illustration links, and table links.
 
-Some Merriam-Webster webpage modules are not part of the Collegiate Dictionary endpoint. In particular, the website's **Recent Examples on the Web** are automatically compiled from external online sources and are not the same as the API's curated entry examples / quotations. **Browse Nearby Words** is also a website navigation feature. The **Simple Definition** and **Kids Definition** areas can be sourced from other dictionary products (for example, Learner's / Elementary Dictionary), which are not requested by this two-key configuration. WinLens therefore links to the official web entry for content outside the supplied reference data; it does not fabricate those sections.
+Several Merriam-Webster webpage modules are not part of the two Collegiate API responses: **Browse Nearby Words** (site navigation), **Rhymes**, **Phrases Containing** (a reverse phrase index), **Recent Examples on the Web** (automatically compiled from external online sources), and **Did you know?** (editorial content). The Collegiate Dictionary's run-on phrases and the Thesaurus API's `phrase_list` are different data: the latter contains phrases synonymous with a particular sense, not the website's reverse phrase index. WinLens links to the official web entry for these website-only modules rather than fabricating or scraping them.
 
 The API's `meta.section` identifies sections such as `alpha`, `biog`, `geog`, `idioms`, and `fw&p`. WinLens surfaces the non-alphabetical section labels when the API returns those entries. Whether a geographical or biographical entry is returned for a particular query is determined by Merriam-Webster's data, not by WinLens.
 
 ## Thesaurus content shown
 
-The separate Thesaurus tab calls the official Collegiate Thesaurus API. It retains sense boundaries and separate word groups. When supplied, it displays:
+The separate Thesaurus tab calls the official Collegiate Thesaurus API. It retains sense boundaries and separate word groups. Its synonym groups are also shown in the main Dictionary tab under **Synonyms of [headword]**, so they are visible without switching tabs. When supplied, it displays:
 
 - Headword and part of speech.
 - A short definition and verbal examples for each sense.
