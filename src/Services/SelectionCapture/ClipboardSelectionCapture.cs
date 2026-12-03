@@ -16,7 +16,9 @@ public sealed class ClipboardSelectionCapture
 {
     private const byte VkControl = 0x11;
     private const byte VkShift = 0x10;
+    private const byte VkD = 0x44;
     private const byte VkC = 0x43;
+    private const byte VkY = 0x59;
     private const uint KeyUp = 0x0002;
     private const short KeyDownMask = unchecked((short)0x8000);
 
@@ -45,12 +47,13 @@ public sealed class ClipboardSelectionCapture
     }
 
     public async Task<SelectionCaptureResult?> TryCaptureAsync(
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        int? expectedProcessId = null)
     {
-        // WM_HOTKEY is raised on key-down. Wait for Ctrl+Shift+Y to be released
-        // before synthesizing Ctrl+C, otherwise the still-held Shift could turn
-        // the copy gesture into Ctrl+Shift+C in the target application.
-        if (!await WaitForHotkeyModifiersReleased(cancellationToken).ConfigureAwait(true))
+        // WM_HOTKEY is raised on key-down. Wait for the modifiers AND the hotkey
+        // trigger key (Y for selection translation or D for dictionary lookup) to
+        // be released before synthesizing Ctrl+C in the target application.
+        if (!await WaitForHotkeyKeysReleased(cancellationToken).ConfigureAwait(true))
             return null;
 
         IDataObject? previousClipboard;
@@ -80,6 +83,9 @@ public sealed class ClipboardSelectionCapture
         var foreground = GetForegroundWindow();
         _ = GetWindowThreadProcessId(foreground, out uint processId);
         if (foreground == IntPtr.Zero || processId == 0 || processId == Environment.ProcessId)
+            return null;
+        if (expectedProcessId.HasValue &&
+            processId != unchecked((uint)expectedProcessId.Value))
             return null;
 
         string? copiedText = null;
@@ -152,7 +158,7 @@ public sealed class ClipboardSelectionCapture
             DateTimeOffset.Now);
     }
 
-    private static async Task<bool> WaitForHotkeyModifiersReleased(CancellationToken cancellationToken)
+    private static async Task<bool> WaitForHotkeyKeysReleased(CancellationToken cancellationToken)
     {
         const int maxWaitMilliseconds = 900;
         const int pollMilliseconds = 25;
@@ -164,7 +170,9 @@ public sealed class ClipboardSelectionCapture
 
             bool controlDown = (GetAsyncKeyState(VkControl) & KeyDownMask) != 0;
             bool shiftDown = (GetAsyncKeyState(VkShift) & KeyDownMask) != 0;
-            if (!controlDown && !shiftDown)
+            bool dictionaryKeyDown = (GetAsyncKeyState(VkD) & KeyDownMask) != 0;
+            bool selectionKeyDown = (GetAsyncKeyState(VkY) & KeyDownMask) != 0;
+            if (!controlDown && !shiftDown && !dictionaryKeyDown && !selectionKeyDown)
                 return true;
 
             await Task.Delay(pollMilliseconds, cancellationToken).ConfigureAwait(true);
