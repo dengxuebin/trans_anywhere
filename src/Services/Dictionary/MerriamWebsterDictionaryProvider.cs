@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Net.Http;
+using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -10,14 +11,15 @@ using System.Threading.Tasks;
 namespace WinLens.Services.Dictionary;
 
 /// <summary>
-/// Official Merriam-Webster's Collegiate Dictionary API client.
-/// The API key belongs to the user and is never logged.
+/// Client for Merriam-Webster's official Collegiate Dictionary API.
+/// Parses the structured sense tree and entry-level reference sections rather
+/// than using shortdef as though it were the complete dictionary entry.
 /// </summary>
 public sealed class MerriamWebsterDictionaryProvider
 {
     private static readonly HttpClient Http = new()
     {
-        Timeout = TimeSpan.FromSeconds(10)
+        Timeout = TimeSpan.FromSeconds(15)
     };
 
     private const string ApiRoot = "https://www.dictionaryapi.com/api/v3/references/collegiate/json/";
@@ -56,14 +58,14 @@ public sealed class MerriamWebsterDictionaryProvider
         }
 
         await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-        using var document = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken).ConfigureAwait(false);
+        using var document = await JsonDocument.ParseAsync(
+            stream, cancellationToken: cancellationToken).ConfigureAwait(false);
         return ParseResponse(document.RootElement);
     }
 
     private static string NormalizeQuery(string? value)
     {
         value = (value ?? "").Trim();
-        // A selection lookup is for a headword or short expression, not a paragraph.
         if (value.Length > 100)
             throw new ArgumentException("Select a word or a short phrase (up to 100 characters).");
         if (value.Any(char.IsControl))
@@ -84,7 +86,7 @@ public sealed class MerriamWebsterDictionaryProvider
             if (item.ValueKind == JsonValueKind.String)
             {
                 var candidate = item.GetString();
-                if (!string.IsNullOrWhiteSpace(candidate) && suggestions.Count < 12)
+                if (!string.IsNullOrWhiteSpace(candidate) && suggestions.Count < 16)
                     suggestions.Add(candidate);
                 continue;
             }
@@ -92,128 +94,541 @@ public sealed class MerriamWebsterDictionaryProvider
             if (item.ValueKind != JsonValueKind.Object)
                 continue;
 
-            string headword = ReadPathString(item, "hwi", "hw") ??
-                              ReadPathString(item, "meta", "id") ??
-                              "Entry";
-            headword = headword.Replace("*", "", StringComparison.Ordinal);
+            var headword = CleanHeadword(
+                ReadPathString(item, "hwi", "hw") ??
+                ReadPathString(item, "meta", "id") ??
+                "Entry");
 
-            string partOfSpeech = ReadString(item, "fl") ?? "";
-            string? pronunciation = null;
-            string? audioUrl = null;
-            if (TryGetProperty(item, "hwi", out var hwi) &&
-                TryGetProperty(hwi, "prs", out var pronunciations) &&
-                pronunciations.ValueKind == JsonValueKind.Array &&
-                pronunciations.GetArrayLength() > 0)
+            var labels = ReadLabels(item);
+            var homograph = ReadInt(item, "hom");
+            var pronunciations = ParsePronunciations(
+                TryGetProperty(item, "hwi", out var hwi) ? hwi : default);
+
+            var senses = ParseDefinitionSections(item);
+            var variants = ParseVariants(item);
+            var inflections = ParseInflections(item);
+            var stems = ReadStringArrayPath(item, "meta", "stems");
+            var relatedForms = ParseUndefinedRunOns(item);
+            var phrases = ParseDefinedRunOns(item);
+            var etymology = ParseEtymology(item);
+            var firstKnownUse = CleanMarkup(ReadString(item, "date") ?? "");
+            if (string.IsNullOrWhiteSpace(firstKnownUse))
+                firstKnownUse = null;
+
+            var supplementalExamples = ParseSupplementalExamples(item);
+            var usageNotes = ParseParagraphs(item, "usages");
+            var synonymNotes = ParseParagraphs(item, "syns");
+            var crossReferences = ParseCrossReferences(item);
+
+            // A valid entry may be a short cross-reference without a definition.
+            // Keep it when it still has useful headword, inflection or reference data.
+            if (senses.Count == 0 &&
+                string.IsNullOrWhiteSpace(etymology) &&
+                variants.Count == 0 &&
+                inflections.Count == 0 &&
+                relatedForms.Count == 0 &&
+                phrases.Count == 0 &&
+                usageNotes.Count == 0 &&
+                synonymNotes.Count == 0)
             {
-                var first = pronunciations[0];
-                pronunciation = ReadString(first, "mw");
-                if (TryGetProperty(first, "sound", out var sound))
-                    audioUrl = BuildAudioUrl(ReadString(sound, "audio"));
-            }
-
-            var definitions = new List<string>();
-            if (TryGetProperty(item, "shortdef", out var shortDefinitions) &&
-                shortDefinitions.ValueKind == JsonValueKind.Array)
-            {
-                foreach (var definition in shortDefinitions.EnumerateArray())
-                {
-                    if (definition.ValueKind != JsonValueKind.String)
-                        continue;
-                    var cleaned = CleanDictionaryMarkup(definition.GetString() ?? "");
-                    if (!string.IsNullOrWhiteSpace(cleaned))
-                        definitions.Add(cleaned);
-                }
-            }
-
-            var examples = new List<string>();
-            if (TryGetProperty(item, "def", out var definitionTree))
-                CollectExamples(definitionTree, examples);
-
-            if (definitions.Count == 0 && examples.Count == 0)
                 continue;
+            }
 
             entries.Add(new DictionaryEntry(
                 headword,
-                partOfSpeech,
-                pronunciation,
-                audioUrl,
-                definitions.Take(12).ToArray(),
-                examples.Take(8).ToArray()));
+                ReadString(item, "fl") ?? "",
+                homograph,
+                labels,
+                pronunciations,
+                senses,
+                variants,
+                inflections,
+                stems,
+                relatedForms,
+                phrases,
+                etymology,
+                firstKnownUse,
+                supplementalExamples,
+                usageNotes,
+                synonymNotes,
+                crossReferences));
 
-            if (entries.Count >= 8)
+            // A word can have several homographs and parts of speech. Preserve
+            // them all, with a generous guard against malformed or excessive data.
+            if (entries.Count >= 20)
                 break;
         }
 
         return new DictionaryLookupResponse(entries, suggestions);
     }
 
-    private static void CollectExamples(JsonElement element, List<string> examples)
+    private static List<DictionarySense> ParseDefinitionSections(JsonElement entry)
     {
-        if (examples.Count >= 8)
+        var result = new List<DictionarySense>();
+        if (!TryGetProperty(entry, "def", out var definitions) ||
+            definitions.ValueKind != JsonValueKind.Array)
+            return result;
+
+        foreach (var section in definitions.EnumerateArray())
+        {
+            if (section.ValueKind != JsonValueKind.Object ||
+                !TryGetProperty(section, "sseq", out var sequence))
+                continue;
+
+            var inheritedLabels = ReadLabels(section);
+            var divider = ReadString(section, "vd");
+            CollectSenseTokens(sequence, result, inheritedLabels, divider);
+        }
+
+        return result;
+    }
+
+    private static void CollectSenseTokens(
+        JsonElement node,
+        List<DictionarySense> output,
+        IReadOnlyList<string> inheritedLabels,
+        string? divider)
+    {
+        if (node.ValueKind == JsonValueKind.Array)
+        {
+            if (node.GetArrayLength() >= 2 &&
+                node[0].ValueKind == JsonValueKind.String)
+            {
+                var tag = node[0].GetString();
+                var value = node[1];
+
+                if (tag is "sense" or "sen")
+                {
+                    if (value.ValueKind == JsonValueKind.Object)
+                        output.Add(ParseSense(value, inheritedLabels, divider));
+                    return;
+                }
+
+                if (tag == "bs")
+                {
+                    if (TryGetProperty(value, "sense", out var bindingSense) &&
+                        bindingSense.ValueKind == JsonValueKind.Object)
+                        output.Add(ParseSense(bindingSense, inheritedLabels, divider));
+                    else
+                        CollectSenseTokens(value, output, inheritedLabels, divider);
+                    return;
+                }
+
+                if (tag == "pseq")
+                {
+                    CollectSenseTokens(value, output, inheritedLabels, divider);
+                    return;
+                }
+            }
+
+            foreach (var child in node.EnumerateArray())
+                CollectSenseTokens(child, output, inheritedLabels, divider);
+        }
+        else if (node.ValueKind == JsonValueKind.Object)
+        {
+            if (TryGetProperty(node, "sense", out var sense) && sense.ValueKind == JsonValueKind.Object)
+            {
+                output.Add(ParseSense(sense, inheritedLabels, divider));
+                return;
+            }
+
+            foreach (var property in node.EnumerateObject())
+                CollectSenseTokens(property.Value, output, inheritedLabels, divider);
+        }
+    }
+
+    private static DictionarySense ParseSense(
+        JsonElement sense,
+        IReadOnlyList<string> inheritedLabels,
+        string? divider)
+    {
+        var labels = MergeDistinct(inheritedLabels, ReadLabels(sense));
+        var examples = new List<string>();
+        var usageNotes = new List<string>();
+        var definition = TryGetProperty(sense, "dt", out var definingText)
+            ? ReadDataText(definingText, examples, usageNotes)
+            : "";
+
+        var subSenses = new List<DictionarySense>();
+        if (TryGetProperty(sense, "sdsense", out var dividedSense) &&
+            dividedSense.ValueKind == JsonValueKind.Object)
+        {
+            var subDivider = ReadString(dividedSense, "sd");
+            subSenses.Add(ParseSense(dividedSense, labels, subDivider));
+        }
+
+        // Some entries include a sense-specific etymology or variant. Show the
+        // sense labels and definition here; entry-wide data is rendered below.
+        return new DictionarySense(
+            ReadString(sense, "sn") ?? "",
+            divider,
+            definition,
+            labels,
+            Distinct(examples),
+            Distinct(usageNotes),
+            subSenses);
+    }
+
+    private static string ReadDataText(
+        JsonElement tokens,
+        List<string>? examples = null,
+        List<string>? usageNotes = null)
+    {
+        var text = new StringBuilder();
+        CollectDataTokens(tokens, text, examples, usageNotes);
+        return NormalizeSpaces(text.ToString());
+    }
+
+    private static void CollectDataTokens(
+        JsonElement node,
+        StringBuilder text,
+        List<string>? examples,
+        List<string>? usageNotes)
+    {
+        if (node.ValueKind != JsonValueKind.Array)
             return;
 
-        if (element.ValueKind == JsonValueKind.Object)
+        if (node.GetArrayLength() >= 2 && node[0].ValueKind == JsonValueKind.String)
         {
-            if (TryGetProperty(element, "vis", out var visibleExamples) &&
-                visibleExamples.ValueKind == JsonValueKind.Array)
+            var tag = node[0].GetString();
+            var value = node[1];
+
+            if (tag == "text" && value.ValueKind == JsonValueKind.String)
             {
-                foreach (var example in visibleExamples.EnumerateArray())
+                text.Append(' ').Append(CleanMarkup(value.GetString() ?? ""));
+                return;
+            }
+
+            if (tag == "vis")
+            {
+                if (examples != null)
+                    AddVisibleExamples(value, examples);
+                return;
+            }
+
+            if (tag == "uns")
+            {
+                if (usageNotes != null)
+                    AddUsageNotes(value, usageNotes);
+                else
                 {
-                    if (TryGetProperty(example, "t", out var text) && text.ValueKind == JsonValueKind.String)
+                    var ignored = new List<string>();
+                    AddUsageNotes(value, ignored);
+                }
+                return;
+            }
+
+            // Notes and run-in structures can contain meaningful text and
+            // examples; recursively read their text instead of dropping them.
+            CollectDataTokens(value, text, examples, usageNotes);
+            return;
+        }
+
+        foreach (var child in node.EnumerateArray())
+            CollectDataTokens(child, text, examples, usageNotes);
+    }
+
+    private static void AddUsageNotes(JsonElement node, List<string> output)
+    {
+        var text = new StringBuilder();
+        var examples = new List<string>();
+        CollectDataTokens(node, text, examples, null);
+        var note = NormalizeSpaces(text.ToString());
+        if (!string.IsNullOrWhiteSpace(note))
+            output.Add(note);
+        output.AddRange(examples);
+    }
+
+    private static void AddVisibleExamples(JsonElement node, List<string> output)
+    {
+        if (node.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var example in node.EnumerateArray())
+            {
+                if (example.ValueKind == JsonValueKind.Object)
+                {
+                    var value = ReadString(example, "t");
+                    if (!string.IsNullOrWhiteSpace(value))
                     {
-                        var cleaned = CleanDictionaryMarkup(text.GetString() ?? "");
-                        if (!string.IsNullOrWhiteSpace(cleaned) && !examples.Contains(cleaned, StringComparer.OrdinalIgnoreCase))
-                            examples.Add(cleaned);
-                        if (examples.Count >= 8)
-                            return;
+                        var cleaned = CleanMarkup(value);
+                        if (!string.IsNullOrWhiteSpace(cleaned))
+                            output.Add(cleaned);
+                    }
+                }
+            }
+        }
+    }
+
+    private static List<DictionaryPronunciation> ParsePronunciations(JsonElement hwi)
+    {
+        var result = new List<DictionaryPronunciation>();
+        if (!TryGetProperty(hwi, "prs", out var pronunciations) ||
+            pronunciations.ValueKind != JsonValueKind.Array)
+            return result;
+
+        foreach (var item in pronunciations.EnumerateArray())
+        {
+            var respelling = ReadString(item, "mw");
+            string? audioUrl = null;
+            if (TryGetProperty(item, "sound", out var sound))
+                audioUrl = BuildAudioUrl(ReadString(sound, "audio"));
+
+            var label = ReadString(item, "pr");
+            if (!string.IsNullOrWhiteSpace(respelling) || !string.IsNullOrWhiteSpace(audioUrl))
+                result.Add(new DictionaryPronunciation(respelling ?? "", audioUrl, label));
+        }
+
+        return result;
+    }
+
+    private static List<DictionaryWordForm> ParseVariants(JsonElement entry)
+    {
+        var result = new List<DictionaryWordForm>();
+
+        if (TryGetProperty(entry, "vrs", out var variants) &&
+            variants.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var variant in variants.EnumerateArray())
+            {
+                var word = CleanHeadword(ReadString(variant, "va") ?? "");
+                if (!string.IsNullOrWhiteSpace(word))
+                    result.Add(new DictionaryWordForm(word, ReadString(variant, "vl")));
+            }
+        }
+
+        if (TryGetProperty(entry, "ahws", out var alternateHeadwords) &&
+            alternateHeadwords.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var alternate in alternateHeadwords.EnumerateArray())
+            {
+                var word = CleanHeadword(ReadString(alternate, "hw") ?? "");
+                if (!string.IsNullOrWhiteSpace(word))
+                    result.Add(new DictionaryWordForm(word, ReadString(alternate, "psl") ?? "alternate spelling"));
+            }
+        }
+
+        return DistinctForms(result);
+    }
+
+    private static List<DictionaryWordForm> ParseInflections(JsonElement entry)
+    {
+        var result = new List<DictionaryWordForm>();
+        if (!TryGetProperty(entry, "ins", out var inflections) ||
+            inflections.ValueKind != JsonValueKind.Array)
+            return result;
+
+        foreach (var item in inflections.EnumerateArray())
+        {
+            var word = CleanHeadword(ReadString(item, "if") ?? "");
+            if (string.IsNullOrWhiteSpace(word))
+                continue;
+
+            var label = ReadString(item, "il");
+            var pluralLabel = ReadString(item, "spl");
+            if (!string.IsNullOrWhiteSpace(pluralLabel))
+                label = string.IsNullOrWhiteSpace(label) ? pluralLabel : label + ", " + pluralLabel;
+            result.Add(new DictionaryWordForm(word, label));
+        }
+
+        return DistinctForms(result);
+    }
+
+    private static List<DictionaryWordForm> ParseUndefinedRunOns(JsonElement entry)
+    {
+        var result = new List<DictionaryWordForm>();
+        if (!TryGetProperty(entry, "uros", out var runOns) ||
+            runOns.ValueKind != JsonValueKind.Array)
+            return result;
+
+        foreach (var runOn in runOns.EnumerateArray())
+        {
+            var word = CleanHeadword(ReadString(runOn, "ure") ?? "");
+            if (!string.IsNullOrWhiteSpace(word))
+                result.Add(new DictionaryWordForm(word, ReadString(runOn, "fl")));
+        }
+
+        return DistinctForms(result);
+    }
+
+    private static List<DictionaryPhrase> ParseDefinedRunOns(JsonElement entry)
+    {
+        var result = new List<DictionaryPhrase>();
+        if (!TryGetProperty(entry, "dros", out var runOns) ||
+            runOns.ValueKind != JsonValueKind.Array)
+            return result;
+
+        foreach (var runOn in runOns.EnumerateArray())
+        {
+            if (runOn.ValueKind != JsonValueKind.Object)
+                continue;
+
+            var phrase = CleanHeadword(ReadString(runOn, "drp") ?? "");
+            if (string.IsNullOrWhiteSpace(phrase))
+                continue;
+
+            var senses = new List<DictionarySense>();
+            if (TryGetProperty(runOn, "def", out var definitions) &&
+                definitions.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var section in definitions.EnumerateArray())
+                {
+                    if (section.ValueKind == JsonValueKind.Object &&
+                        TryGetProperty(section, "sseq", out var sequence))
+                    {
+                        CollectSenseTokens(sequence, senses, ReadLabels(section), ReadString(section, "vd"));
                     }
                 }
             }
 
-            foreach (var property in element.EnumerateObject())
-            {
-                if (property.NameEquals("vis"))
-                    continue;
-                CollectExamples(property.Value, examples);
-                if (examples.Count >= 8)
-                    return;
-            }
+            result.Add(new DictionaryPhrase(phrase, ReadString(runOn, "fl") ?? "", senses));
         }
-        else if (element.ValueKind == JsonValueKind.Array)
-        {
-            foreach (var child in element.EnumerateArray())
-            {
-                CollectExamples(child, examples);
-                if (examples.Count >= 8)
-                    return;
-            }
-        }
+
+        return result;
     }
 
-    private static string? BuildAudioUrl(string? audio)
+    private static string? ParseEtymology(JsonElement entry)
     {
-        if (string.IsNullOrWhiteSpace(audio))
+        if (!TryGetProperty(entry, "et", out var etymology))
             return null;
 
-        string first = audio[..1].ToLowerInvariant();
-        string directory = audio.StartsWith("bix", StringComparison.OrdinalIgnoreCase) ? "bix"
-            : audio.StartsWith("gg", StringComparison.OrdinalIgnoreCase) ? "gg"
-            : char.IsDigit(audio[0]) || !char.IsLetter(audio[0]) ? "number"
-            : first;
-
-        return $"https://media.merriam-webster.com/audio/prons/en/us/mp3/{directory}/{Uri.EscapeDataString(audio)}.mp3";
+        var value = ReadTextTokens(etymology);
+        return string.IsNullOrWhiteSpace(value) ? null : value;
     }
 
-    private static string CleanDictionaryMarkup(string value)
+    private static string ReadTextTokens(JsonElement tokens)
     {
-        value = value.Replace("{bc}", ": ", StringComparison.Ordinal)
-                     .Replace("{it}", "", StringComparison.Ordinal)
-                     .Replace("{/it}", "", StringComparison.Ordinal)
-                     .Replace("{wi}", "", StringComparison.Ordinal)
-                     .Replace("{/wi}", "", StringComparison.Ordinal);
-        value = Regex.Replace(value, @"\{[^}]*\}", "");
-        value = Regex.Replace(value, @"\s+", " ").Trim();
-        return value;
+        var text = new StringBuilder();
+        CollectTextTokens(tokens, text);
+        return NormalizeSpaces(text.ToString());
+    }
+
+    private static void CollectTextTokens(JsonElement node, StringBuilder output)
+    {
+        if (node.ValueKind != JsonValueKind.Array)
+            return;
+
+        if (node.GetArrayLength() >= 2 && node[0].ValueKind == JsonValueKind.String)
+        {
+            if (node[0].GetString() == "text" && node[1].ValueKind == JsonValueKind.String)
+                output.Append(' ').Append(CleanMarkup(node[1].GetString() ?? ""));
+            return;
+        }
+
+        foreach (var child in node.EnumerateArray())
+            CollectTextTokens(child, output);
+    }
+
+    private static List<string> ParseSupplementalExamples(JsonElement entry)
+    {
+        var result = new List<string>();
+        if (TryGetProperty(entry, "suppl", out var supplemental) &&
+            TryGetProperty(supplemental, "examples", out var examples) &&
+            examples.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var example in examples.EnumerateArray())
+            {
+                var value = ReadString(example, "t");
+                if (!string.IsNullOrWhiteSpace(value))
+                    result.Add(CleanMarkup(value));
+            }
+        }
+
+        return Distinct(result);
+    }
+
+    private static List<DictionaryParagraph> ParseParagraphs(JsonElement entry, string propertyName)
+    {
+        var result = new List<DictionaryParagraph>();
+        if (!TryGetProperty(entry, propertyName, out var paragraphs) ||
+            paragraphs.ValueKind != JsonValueKind.Array)
+            return result;
+
+        foreach (var paragraph in paragraphs.EnumerateArray())
+        {
+            if (paragraph.ValueKind != JsonValueKind.Object)
+                continue;
+
+            var examples = new List<string>();
+            var text = TryGetProperty(paragraph, "pt", out var paragraphText)
+                ? ReadDataText(paragraphText, examples)
+                : "";
+            var heading = CleanMarkup(ReadString(paragraph, "pl") ?? "");
+            if (!string.IsNullOrWhiteSpace(text) || examples.Count > 0)
+                result.Add(new DictionaryParagraph(heading, text, Distinct(examples)));
+        }
+
+        return result;
+    }
+
+    private static List<string> ParseCrossReferences(JsonElement entry)
+    {
+        var result = new List<string>();
+        if (TryGetProperty(entry, "dxnls", out var references) &&
+            references.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var reference in references.EnumerateArray())
+            {
+                if (reference.ValueKind == JsonValueKind.String)
+                {
+                    var value = CleanMarkup(reference.GetString() ?? "");
+                    if (!string.IsNullOrWhiteSpace(value))
+                        result.Add(value);
+                }
+            }
+        }
+
+        return Distinct(result);
+    }
+
+    private static List<string> ReadLabels(JsonElement element)
+    {
+        var result = new List<string>();
+        AddStringArray(element, "lbs", result);
+        AddStringArray(element, "sls", result);
+
+        var psl = ReadString(element, "psl");
+        if (!string.IsNullOrWhiteSpace(psl))
+            result.Add(psl);
+
+        var sgram = ReadString(element, "sgram");
+        if (!string.IsNullOrWhiteSpace(sgram))
+            result.Add(sgram);
+
+        return Distinct(result);
+    }
+
+    private static void AddStringArray(JsonElement element, string propertyName, List<string> output)
+    {
+        if (!TryGetProperty(element, propertyName, out var values) ||
+            values.ValueKind != JsonValueKind.Array)
+            return;
+
+        foreach (var value in values.EnumerateArray())
+        {
+            if (value.ValueKind == JsonValueKind.String)
+            {
+                var label = value.GetString();
+                if (!string.IsNullOrWhiteSpace(label))
+                    output.Add(label);
+            }
+        }
+    }
+
+    private static List<string> ReadStringArrayPath(JsonElement element, string parent, string child)
+    {
+        var result = new List<string>();
+        if (TryGetProperty(element, parent, out var nested))
+            AddStringArray(nested, child, result);
+        return Distinct(result);
+    }
+
+    private static int? ReadInt(JsonElement element, string name)
+    {
+        return TryGetProperty(element, name, out var value) &&
+               value.ValueKind == JsonValueKind.Number &&
+               value.TryGetInt32(out var number)
+            ? number
+            : null;
     }
 
     private static string? ReadPathString(JsonElement element, string parent, string child) =>
@@ -231,4 +646,72 @@ public sealed class MerriamWebsterDictionaryProvider
         value = default;
         return false;
     }
+
+    private static string CleanHeadword(string value) =>
+        Regex.Replace(value.Replace("*", "", StringComparison.Ordinal), @"\s+", " ").Trim();
+
+    private static string BuildAudioUrl(string? audio)
+    {
+        if (string.IsNullOrWhiteSpace(audio))
+            return "";
+
+        string directory = audio.StartsWith("bix", StringComparison.OrdinalIgnoreCase) ? "bix"
+            : audio.StartsWith("gg", StringComparison.OrdinalIgnoreCase) ? "gg"
+            : char.IsDigit(audio[0]) || !char.IsLetter(audio[0]) ? "number"
+            : audio[..1].ToLowerInvariant();
+
+        return $"https://media.merriam-webster.com/audio/prons/en/us/mp3/{directory}/{Uri.EscapeDataString(audio)}.mp3";
+    }
+
+    private static string CleanMarkup(string value)
+    {
+        if (string.IsNullOrEmpty(value))
+            return "";
+
+        // Cross-reference tokens contain the display word as one of their
+        // pipe-separated fields. Keep that word instead of deleting the token.
+        value = Regex.Replace(value, @"\{([a-zA-Z_]+)\|([^}]*)\}", match =>
+        {
+            var fields = match.Groups[2].Value.Split('|');
+            for (var index = fields.Length - 1; index >= 0; index--)
+            {
+                var candidate = fields[index].Trim();
+                if (candidate.Length > 0)
+                    return candidate;
+            }
+            return "";
+        });
+
+        value = value.Replace("{bc}", " : ", StringComparison.Ordinal)
+                     .Replace("{ldquo}", "“", StringComparison.Ordinal)
+                     .Replace("{rdquo}", "”", StringComparison.Ordinal)
+                     .Replace("{p_br}", " ", StringComparison.Ordinal)
+                     .Replace("{inf}", "", StringComparison.Ordinal);
+
+        // Remove remaining formatting/control tokens such as {it}, {/it},
+        // {wi}, {/wi}, {phrase}, {/phrase}, and date markup.
+        value = Regex.Replace(value, @"\{/?[a-zA-Z_]+(?:\|\|[^}]*)?\}", "");
+        value = Regex.Replace(value, @"\s+", " ");
+        return value.Trim();
+    }
+
+    private static string NormalizeSpaces(string value) =>
+        Regex.Replace(value ?? "", @"\s+", " ").Trim();
+
+    private static List<string> MergeDistinct(
+        IReadOnlyList<string> first,
+        IReadOnlyList<string> second) =>
+        Distinct(first.Concat(second));
+
+    private static List<string> Distinct(IEnumerable<string> values) =>
+        values.Where(value => !string.IsNullOrWhiteSpace(value))
+              .Select(value => value.Trim())
+              .Distinct(StringComparer.OrdinalIgnoreCase)
+              .ToList();
+
+    private static List<DictionaryWordForm> DistinctForms(IEnumerable<DictionaryWordForm> values) =>
+        values.Where(value => !string.IsNullOrWhiteSpace(value.Word))
+              .GroupBy(value => value.Word, StringComparer.OrdinalIgnoreCase)
+              .Select(group => group.First())
+              .ToList();
 }
