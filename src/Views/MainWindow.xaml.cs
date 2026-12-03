@@ -38,6 +38,8 @@ public partial class MainWindow : Window, IDisposable
     private GlobalHotkey? _dictionaryHotkey;
     private SelectionTranslationWindow? _selectionPopup;
     private DictionaryLookupWindow? _dictionaryPopup;
+    private TextSelectionMonitor? _textSelectionMonitor;
+    private SelectionActionWindow? _selectionActionPopup;
     private bool _selectionHotkeyLive;
     private bool _dictionaryHotkeyLive;
     private string? _selectionHotkeyRegistrationError;
@@ -67,6 +69,20 @@ public partial class MainWindow : Window, IDisposable
         SetTrayIcon();
 
         var (fullOk, regionOk) = RegisterHotkeys();
+
+        // Offer one-click actions whenever an external application reports a native
+        // text selection. Unsupported providers continue to work through the hotkeys.
+        _textSelectionMonitor = new TextSelectionMonitor(_selectionCapture);
+        _textSelectionMonitor.SelectionChanged += OnTextSelectionChanged;
+        if (!_textSelectionMonitor.Start(out var selectionMonitorError))
+        {
+            Tray.ShowBalloonTip(
+                "WinLens",
+                "The floating selection menu could not start: " + selectionMonitorError +
+                " You can still use Ctrl+Shift+Y and Ctrl+Shift+D.",
+                BalloonIcon.Warning);
+        }
+
         if (!fullOk || !regionOk)
         {
             // A balloon rather than the modal dialog this used to show: a shortcut another
@@ -253,6 +269,66 @@ public partial class MainWindow : Window, IDisposable
 
     private async void OnDictionaryHotkey() => await RunDictionaryLookupAsync();
 
+    // ---------------- Floating selection actions ----------------
+
+    private void OnTextSelectionChanged(SelectionCaptureResult? selection)
+    {
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(new Action(() => OnTextSelectionChanged(selection)));
+            return;
+        }
+
+        if (_busy || _settingsWindow is { IsVisible: true } ||
+            selection is null || string.IsNullOrWhiteSpace(selection.Text))
+        {
+            CloseSelectionActionPopup();
+            return;
+        }
+
+        if (_selectionActionPopup is { IsVisible: true } existing &&
+            existing.Selection.ProcessId == selection.ProcessId &&
+            string.Equals(existing.Selection.Text, selection.Text, StringComparison.Ordinal) &&
+            existing.Selection.Bounds == selection.Bounds)
+        {
+            return;
+        }
+
+        CloseSelectionActionPopup();
+
+        var popup = new SelectionActionWindow(selection);
+        _selectionActionPopup = popup;
+        popup.TranslateRequested += captured =>
+        {
+            if (ReferenceEquals(_selectionActionPopup, popup))
+                _selectionActionPopup = null;
+            _ = RunTranslateSelectionAsync(captured);
+        };
+        popup.DictionaryLookupRequested += captured =>
+        {
+            if (ReferenceEquals(_selectionActionPopup, popup))
+                _selectionActionPopup = null;
+            _ = RunDictionaryLookupAsync(captured);
+        };
+        popup.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(_selectionActionPopup, popup))
+                _selectionActionPopup = null;
+        };
+        popup.ShowNearSelection();
+    }
+
+    private void CloseSelectionActionPopup()
+    {
+        if (_selectionActionPopup is null)
+            return;
+
+        var popup = _selectionActionPopup;
+        _selectionActionPopup = null;
+        try { popup.Close(); }
+        catch (InvalidOperationException) { /* the popup is already closing */ }
+    }
+
     // ---------------- Entry points ----------------
 
     public void ShowSettings() => OpenSettings();
@@ -296,16 +372,21 @@ public partial class MainWindow : Window, IDisposable
     /// existing translation backend. If UI Automation cannot read the selection, try the
     /// clipboard-copy fallback before directing the user to region OCR.
     /// </summary>
-    private async Task RunTranslateSelectionAsync()
+    private async Task RunTranslateSelectionAsync(SelectionCaptureResult? capturedSelection = null)
     {
+        CloseSelectionActionPopup();
         if (_busy)
             return;
 
         _busy = true;
         try
         {
-            var selected = await _selectionCapture.TryCaptureAsync();
-            selected ??= await _clipboardSelectionCapture.TryCaptureAsync();
+            SelectionCaptureResult? selected = capturedSelection;
+            if (selected is null)
+            {
+                selected = await _selectionCapture.TryCaptureAsync();
+                selected ??= await _clipboardSelectionCapture.TryCaptureAsync();
+            }
             if (selected is null)
             {
                 Tray.ShowBalloonTip(
@@ -351,31 +432,39 @@ public partial class MainWindow : Window, IDisposable
     /// Looks up the selected word or short phrase. It uses the same native selection
     /// and clipboard fallback providers as selection translation.
     /// </summary>
-    private async Task RunDictionaryLookupAsync()
+    private async Task RunDictionaryLookupAsync(SelectionCaptureResult? capturedSelection = null)
     {
+        CloseSelectionActionPopup();
         if (_busy)
             return;
 
         _busy = true;
         try
         {
-            var uiAutomationSelection = await _selectionCapture.TryCaptureAsync();
-            SelectionCaptureResult? selected;
+            SelectionCaptureResult? selected = capturedSelection;
 
-            // SumatraPDF's UIA Document provider can occasionally return a stale or
-            // mismatched TextPattern range. For dictionary lookup, prefer Ctrl+C's
-            // exact selection text in SumatraPDF, while keeping UIA as a fallback.
-            if (uiAutomationSelection is not null &&
-                IsSumatraPdfProcess(uiAutomationSelection.ProcessId))
+            // Keyboard invocation still captures from the focused app. A floating-menu
+            // invocation uses its saved snapshot because the click may move focus away
+            // from the original text provider.
+            if (selected is null)
             {
-                selected = await _clipboardSelectionCapture.TryCaptureAsync(
-                    expectedProcessId: uiAutomationSelection.ProcessId);
-                selected ??= uiAutomationSelection;
-            }
-            else
-            {
-                selected = uiAutomationSelection ??
-                    await _clipboardSelectionCapture.TryCaptureAsync();
+                var uiAutomationSelection = await _selectionCapture.TryCaptureAsync();
+
+                // SumatraPDF's UIA Document provider can occasionally return a stale or
+                // mismatched TextPattern range. For keyboard lookup, prefer Ctrl+C's
+                // exact selection text in SumatraPDF, while keeping UIA as a fallback.
+                if (uiAutomationSelection is not null &&
+                    IsSumatraPdfProcess(uiAutomationSelection.ProcessId))
+                {
+                    selected = await _clipboardSelectionCapture.TryCaptureAsync(
+                        expectedProcessId: uiAutomationSelection.ProcessId);
+                    selected ??= uiAutomationSelection;
+                }
+                else
+                {
+                    selected = uiAutomationSelection ??
+                        await _clipboardSelectionCapture.TryCaptureAsync();
+                }
             }
 
             if (selected is null || string.IsNullOrWhiteSpace(selected.Text))
@@ -487,6 +576,7 @@ public partial class MainWindow : Window, IDisposable
             return;
         }
         _busy = true;
+        CloseSelectionActionPopup();
         LoadingOverlay? loading = null;
         OverlayWindow? overlay = null;
         System.Drawing.Bitmap? ownedBitmap = null;
@@ -690,6 +780,9 @@ public partial class MainWindow : Window, IDisposable
 
     public void Dispose()
     {
+        _textSelectionMonitor?.Dispose();
+        _textSelectionMonitor = null;
+        CloseSelectionActionPopup();
         _hotkey?.Dispose();
         _regionHotkey?.Dispose();
         _selectionHotkey?.Dispose();
