@@ -103,6 +103,10 @@ public sealed class MerriamWebsterDictionaryProvider
             var labels = MergeDistinct(ReadLabels(item), ReadLabels(hwi));
             var homograph = ReadInt(item, "hom");
             var pronunciations = ParsePronunciations(hwi);
+            var quickDefinitions = ReadStringArray(item, "shortdef")
+                .Select(CleanMarkup)
+                .Where(value => !string.IsNullOrWhiteSpace(value))
+                .ToList();
 
             var senses = ParseDefinitionSections(item);
             var variants = ParseVariants(item);
@@ -127,13 +131,17 @@ public sealed class MerriamWebsterDictionaryProvider
             // A valid entry may be a short cross-reference without a definition.
             // Keep it when it still has useful headword, inflection or reference data.
             if (senses.Count == 0 &&
+                quickDefinitions.Count == 0 &&
                 string.IsNullOrWhiteSpace(etymology) &&
                 variants.Count == 0 &&
                 inflections.Count == 0 &&
                 relatedForms.Count == 0 &&
                 phrases.Count == 0 &&
                 usageNotes.Count == 0 &&
-                synonymNotes.Count == 0)
+                synonymNotes.Count == 0 &&
+                quotes.Count == 0 &&
+                artwork is null &&
+                tables.Count == 0)
             {
                 continue;
             }
@@ -144,6 +152,7 @@ public sealed class MerriamWebsterDictionaryProvider
                 homograph,
                 labels,
                 pronunciations,
+                quickDefinitions,
                 senses,
                 variants,
                 inflections,
@@ -706,6 +715,13 @@ public sealed class MerriamWebsterDictionaryProvider
                     output.Add(label);
             }
         }
+    }
+
+    private static List<string> ReadStringArray(JsonElement element, string propertyName)
+    {
+        var result = new List<string>();
+        AddStringArray(element, propertyName, result);
+        return Distinct(result);
     }
 
     private static List<string> ReadStringArrayPath(JsonElement element, string parent, string child)
