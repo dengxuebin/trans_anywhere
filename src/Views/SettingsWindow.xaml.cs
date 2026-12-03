@@ -103,6 +103,7 @@ public partial class SettingsWindow : Window
         UpdateHotkeyText();
         UpdateRegionHotkeyText();
         LoadEngineUi();
+        LoadDictionaryUi();
         LoadThemeUi();
 
         _suppressEvents = false;
@@ -120,6 +121,7 @@ public partial class SettingsWindow : Window
             if (_capturing || _capturingRegion)
                 _onHotkeyCapturePaused(false);
             CommitEngineFields(); // a field still being typed in never lost focus
+            CommitDictionaryKey();
         };
     }
 
@@ -127,7 +129,7 @@ public partial class SettingsWindow : Window
     // (so a language added via Windows settings appears without restart).
     private void OnVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
     {
-        if (e.NewValue is not true) { EndCaptureIfActive(); CommitEngineFields(); return; }
+        if (e.NewValue is not true) { EndCaptureIfActive(); CommitEngineFields(); CommitDictionaryKey(); return; }
         FitToWorkArea(); // the monitors may have changed while the window was hidden
         _suppressEvents = true;
         RebuildLanguageOptions(); // float most-recent targets to the top
@@ -312,6 +314,54 @@ public partial class SettingsWindow : Window
     private void OnEngineKeyChanged(object sender, RoutedEventArgs e) =>
         EngineKeyHint.Visibility = EngineKeyBox.SecurePassword.Length == 0
             ? Visibility.Visible : Visibility.Collapsed;
+
+    // ---------------- Dictionary API credentials ----------------
+
+    private void LoadDictionaryUi()
+    {
+        MerriamWebsterKeyBox.Password =
+            SecretStore.Unprotect(_settings.Current.MerriamWebsterKeyProtected) ?? "";
+        UpdateMerriamWebsterKeyHint();
+    }
+
+    private void OnMerriamWebsterKeyChanged(object sender, RoutedEventArgs e) =>
+        UpdateMerriamWebsterKeyHint();
+
+    private void UpdateMerriamWebsterKeyHint() =>
+        MerriamWebsterKeyHint.Visibility = MerriamWebsterKeyBox.SecurePassword.Length == 0
+            ? Visibility.Visible : Visibility.Collapsed;
+
+    private void OnMerriamWebsterKeyCommitted(object sender, RoutedEventArgs e) =>
+        CommitDictionaryKey();
+
+    private void CommitDictionaryKey()
+    {
+        if (_suppressEvents) return;
+
+        string key = MerriamWebsterKeyBox.Password.Trim();
+        string current = SecretStore.Unprotect(_settings.Current.MerriamWebsterKeyProtected) ?? "";
+        if (string.Equals(key, current, StringComparison.Ordinal))
+            return;
+
+        _settings.Current.MerriamWebsterKeyProtected = SecretStore.Protect(key);
+        _settings.Save(_settings.Current);
+    }
+
+    private void OnGetMerriamWebsterKey(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo("https://www.dictionaryapi.com/register/index")
+            {
+                UseShellExecute = true
+            });
+        }
+        catch
+        {
+            MessageBox.Show(this, "Could not open the Merriam-Webster registration page.",
+                "WinLens", MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+    }
 
     private void OnFallbackToggled(object sender, RoutedEventArgs e)
     {
