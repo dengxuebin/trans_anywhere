@@ -48,13 +48,17 @@ public sealed class ClipboardSelectionCapture
 
     public async Task<SelectionCaptureResult?> TryCaptureAsync(
         CancellationToken cancellationToken = default,
-        int? expectedProcessId = null)
+        int? expectedProcessId = null,
+        bool controlAlreadyDown = false)
     {
-        // WM_HOTKEY is raised on key-down. Wait for the modifiers AND the hotkey
-        // trigger key (Y for selection translation or D for dictionary lookup) to
-        // be released before synthesizing Ctrl+C in the target application.
-        if (!await WaitForHotkeyKeysReleased(cancellationToken).ConfigureAwait(true))
+        // For a sustained Ctrl gesture, Ctrl is intentionally still held. In that
+        // case wait only for other modifiers / trigger keys and send C without a
+        // second Ctrl-down event. For a normal tap, wait until all Ctrl keys are up.
+        if (!await WaitForHotkeyKeysReleased(
+                cancellationToken, allowControlDown: controlAlreadyDown).ConfigureAwait(true))
+        {
             return null;
+        }
 
         IDataObject? previousClipboard;
         uint sequenceBeforeSnapshot;
@@ -94,7 +98,9 @@ public sealed class ClipboardSelectionCapture
 
         try
         {
-            SendCopyShortcut();
+            bool keepPhysicalControlDown = controlAlreadyDown &&
+                (GetAsyncKeyState(VkControl) & KeyDownMask) != 0;
+            SendCopyShortcut(keepPhysicalControlDown);
 
             var deadline = DateTime.UtcNow.AddMilliseconds(_waitMilliseconds);
             while (DateTime.UtcNow < deadline)
@@ -158,7 +164,8 @@ public sealed class ClipboardSelectionCapture
             DateTimeOffset.Now);
     }
 
-    private static async Task<bool> WaitForHotkeyKeysReleased(CancellationToken cancellationToken)
+    private static async Task<bool> WaitForHotkeyKeysReleased(
+        CancellationToken cancellationToken, bool allowControlDown)
     {
         const int maxWaitMilliseconds = 900;
         const int pollMilliseconds = 25;
@@ -172,8 +179,13 @@ public sealed class ClipboardSelectionCapture
             bool shiftDown = (GetAsyncKeyState(VkShift) & KeyDownMask) != 0;
             bool dictionaryKeyDown = (GetAsyncKeyState(VkD) & KeyDownMask) != 0;
             bool selectionKeyDown = (GetAsyncKeyState(VkY) & KeyDownMask) != 0;
-            if (!controlDown && !shiftDown && !dictionaryKeyDown && !selectionKeyDown)
+            bool controlStateAcceptable = allowControlDown ? controlDown || elapsed > 0 : !controlDown;
+
+            if (controlStateAcceptable && !shiftDown &&
+                !dictionaryKeyDown && !selectionKeyDown)
+            {
                 return true;
+            }
 
             await Task.Delay(pollMilliseconds, cancellationToken).ConfigureAwait(true);
             elapsed += pollMilliseconds;
@@ -182,12 +194,16 @@ public sealed class ClipboardSelectionCapture
         return false;
     }
 
-    private static void SendCopyShortcut()
+    private static void SendCopyShortcut(bool keepControlDown)
     {
-        keybd_event(VkControl, 0, 0, UIntPtr.Zero);
+        if (!keepControlDown)
+            keybd_event(VkControl, 0, 0, UIntPtr.Zero);
+
         keybd_event(VkC, 0, 0, UIntPtr.Zero);
         keybd_event(VkC, 0, KeyUp, UIntPtr.Zero);
-        keybd_event(VkControl, 0, KeyUp, UIntPtr.Zero);
+
+        if (!keepControlDown)
+            keybd_event(VkControl, 0, KeyUp, UIntPtr.Zero);
     }
 
     private static void TryRestoreClipboard(IDataObject? previousClipboard, uint expectedSequence)
