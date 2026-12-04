@@ -3,7 +3,6 @@ using System.Diagnostics;
 using System.Threading;
 using System.IO;
 using System.Linq;
-using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Threading;
@@ -14,12 +13,6 @@ namespace WinLens;
 
 public partial class App : Application
 {
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern bool SetProcessDpiAwarenessContext(IntPtr value);
-
-    // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = -4
-    private static readonly IntPtr PerMonitorAwareV2 = new(-4);
-
     private static readonly string LogDir =
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "WinLens");
     private static readonly string CrashLog = Path.Combine(LogDir, "crash.log");
@@ -27,15 +20,6 @@ public partial class App : Application
     private MainWindow? _main;
     private Mutex? _instanceMutex;
     private bool _ownsInstanceMutex;
-
-    static App()
-    {
-        // Force per-monitor v2 DPI awareness before any HWND is created.
-        // Without this, GetSystemMetrics(SM_*VIRTUALSCREEN) and CopyFromScreen
-        // return DPI-scaled (logical) pixel counts and the overlay ends up
-        // covering only a fraction of the physical screen.
-        try { SetProcessDpiAwarenessContext(PerMonitorAwareV2); } catch { /* older OS */ }
-    }
 
     protected override void OnStartup(StartupEventArgs e)
     {
