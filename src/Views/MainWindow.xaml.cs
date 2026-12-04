@@ -49,7 +49,9 @@ public partial class MainWindow : Window, IDisposable
     private LeftMouseReleaseMonitor? _leftMouseReleaseMonitor;
     private ControlKeyMonitor? _controlKeyMonitor;
     private SelectionCaptureResult? _lastObservedSelection;
+    private DateTime _lastObservedSelectionUtc = DateTime.MinValue;
     private DateTime _lastControlTappedUtc = DateTime.MinValue;
+    private bool _selectionCaptureInProgress;
     private SelectionActionWindow? _selectionActionPopup;
     private DispatcherTimer? _sumatraSelectionPollTimer;
     private bool _sumatraSelectionPollInProgress;
@@ -117,6 +119,7 @@ public partial class MainWindow : Window, IDisposable
         // Observe a standalone Ctrl tap. Ctrl combinations remain untouched;
         // selection actions are captured after Ctrl is released.
         _controlKeyMonitor = new ControlKeyMonitor(Dispatcher);
+        _controlKeyMonitor.ControlHeld += OnControlHeld;
         _controlKeyMonitor.ControlTapped += OnControlTapped;
         if (!_controlKeyMonitor.Start(out var controlMonitorError))
         {
@@ -540,6 +543,7 @@ public partial class MainWindow : Window, IDisposable
         }
 
         _lastObservedSelection = selection;
+        _lastObservedSelectionUtc = DateTime.UtcNow;
 
         if (_selectionActionPopup is { IsVisible: true } existing &&
             existing.Selection.ProcessId == selection.ProcessId &&
@@ -622,26 +626,67 @@ public partial class MainWindow : Window, IDisposable
 
     private async Task CaptureSelectionAfterControlTapAsync()
     {
+        if (_selectionCaptureInProgress)
+            return;
+
         int processId = GetForegroundProcessId();
         if (processId == 0 || processId == Environment.ProcessId)
             return;
 
+        _selectionCaptureInProgress = true;
         try
         {
-            // Ctrl is already released. Try the clipboard first because this path
-            // works in browsers whose UIA providers do not raise selection events.
-            await Task.Delay(45);
-            var selected = await _clipboardSelectionCapture.TryCaptureAsync(
-                expectedProcessId: processId);
+            SelectionCaptureDiagnostics.Write($"control-tap: capture requested; pid={processId}");
 
-            // Keep UI Automation as a non-copying fallback for protected controls.
-            selected ??= await _selectionCapture.TryCaptureAsync();
+            SelectionCaptureResult? selected = null;
+            bool isSumatra = IsSumatraPdfProcess(processId);
 
-            if (selected is null &&
-                _lastObservedSelection is { } cached &&
-                cached.ProcessId == processId)
+            if (isSumatra)
             {
-                selected = cached;
+                // Sumatra's custom Document provider may not expose a usable TextPattern
+                // selection. Clipboard copy is the most reliable source for that viewer.
+                selected = await _clipboardSelectionCapture.TryCaptureAsync(
+                    expectedProcessId: processId);
+                SelectionCaptureDiagnostics.Write(
+                    $"control-tap: Sumatra clipboard result length={selected?.Text.Length ?? 0}");
+                selected ??= await _selectionCapture.TryCaptureAsync();
+            }
+            else
+            {
+                // Reuse a fresh UIA snapshot when the browser/provider already delivered
+                // it. This avoids an unnecessary synthetic Ctrl+C and clipboard round-trip.
+                if (_lastObservedSelection is { } cached &&
+                    cached.ProcessId == processId &&
+                    string.Equals(cached.Source, "uia-text-selection", StringComparison.Ordinal) &&
+                    DateTime.UtcNow - _lastObservedSelectionUtc <= TimeSpan.FromSeconds(5))
+                {
+                    selected = cached;
+                    SelectionCaptureDiagnostics.Write(
+                        $"control-tap: reused UIA snapshot; length={selected.Text.Length}");
+                }
+
+                // Some browsers do not raise TextSelectionChanged. Query the focused
+                // provider directly before falling back to the clipboard.
+                selected ??= await _selectionCapture.TryCaptureAsync();
+                if (selected?.ProcessId != processId)
+                    selected = null;
+
+                if (selected is null)
+                {
+                    selected = await _clipboardSelectionCapture.TryCaptureAsync(
+                        expectedProcessId: processId);
+                    SelectionCaptureDiagnostics.Write(
+                        $"control-tap: browser clipboard fallback length={selected?.Text.Length ?? 0}");
+                }
+            }
+
+            if (selected is not null &&
+                _lastObservedSelection is { } geometry &&
+                geometry.ProcessId == selected.ProcessId &&
+                selected.Bounds is null &&
+                geometry.Bounds is not null)
+            {
+                selected = selected with { Bounds = geometry.Bounds };
             }
 
             if (selected is null ||
@@ -649,23 +694,56 @@ public partial class MainWindow : Window, IDisposable
                 selected.ProcessId != processId ||
                 GetForegroundProcessId() != processId)
             {
+                SelectionCaptureDiagnostics.Write(
+                    $"control-tap: no usable selection; pid={processId}; source={selected?.Source ?? "none"}");
                 return;
             }
 
             _lastObservedSelection = selected;
-            // Refresh the gesture window after asynchronous capture so a slower
-            // browser clipboard provider cannot cause the reveal condition to expire.
+            _lastObservedSelectionUtc = DateTime.UtcNow;
             _lastControlTappedUtc = DateTime.UtcNow;
+            SelectionCaptureDiagnostics.Write(
+                $"control-tap: selection captured; source={selected.Source}; " +
+                $"length={selected.Text.Length}; hasBounds={selected.Bounds is not null}");
             OnTextSelectionChanged(selected);
         }
         catch (Exception ex)
         {
             SelectionCaptureDiagnostics.Write(
-                $"Ctrl selection capture failed: {ex.GetType().FullName}: {ex.Message}");
+                $"Ctrl selection capture failed: {ex.GetType().FullName}: {ex.Message}" +
+                $"{Environment.NewLine}{ex.StackTrace}");
+        }
+        finally
+        {
+            _selectionCaptureInProgress = false;
         }
     }
 
+    private void OnControlHeld()
+    {
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(new Action(OnControlHeld));
+            return;
+        }
+
+        if (_busy || _settingsWindow is { IsVisible: true } ||
+            _lastObservedSelection is not { } selection ||
+            DateTime.UtcNow - _lastObservedSelectionUtc > TimeSpan.FromSeconds(5) ||
+            GetForegroundProcessId() != selection.ProcessId)
+        {
+            return;
+        }
+
+        _lastControlTappedUtc = DateTime.UtcNow;
+        SelectionCaptureDiagnostics.Write(
+            $"control-held: reuse cached selection; pid={selection.ProcessId}; " +
+            $"source={selection.Source}; length={selection.Text.Length}");
+        OnTextSelectionChanged(selection);
+    }
+
     private bool IsControlGestureActive() =>
+        (_controlKeyMonitor?.IsControlDown == true) ||
         DateTime.UtcNow - _lastControlTappedUtc <= TimeSpan.FromSeconds(3);
 
     private void OnGlobalLeftButtonReleased(
@@ -1309,6 +1387,7 @@ public partial class MainWindow : Window, IDisposable
         _controlKeyMonitor?.Dispose();
         _controlKeyMonitor = null;
         _lastObservedSelection = null;
+        _lastObservedSelectionUtc = DateTime.MinValue;
         CloseSelectionActionPopup();
         _hotkey?.Dispose();
         _regionHotkey?.Dispose();
