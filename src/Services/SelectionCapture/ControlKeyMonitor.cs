@@ -1,6 +1,7 @@
 using System;
 using System.Runtime.InteropServices;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Threading;
 
 namespace WinLens.Services.SelectionCapture;
@@ -27,8 +28,10 @@ public sealed class ControlKeyMonitor : IDisposable
     private int _leftControlDown;
     private int _rightControlDown;
     private int _chordUsed;
+    private int _controlPressGeneration;
     private bool _disposed;
 
+    public event Action? ControlHeld;
     public event Action? ControlTapped;
 
     public bool IsControlDown =>
@@ -115,6 +118,8 @@ public sealed class ControlKeyMonitor : IDisposable
                 !IsControlDownBeforeOtherKey())
             {
                 Interlocked.Exchange(ref _chordUsed, 0);
+                int generation = Interlocked.Increment(ref _controlPressGeneration);
+                _ = NotifyControlHeldAsync(generation);
             }
             return;
         }
@@ -123,6 +128,8 @@ public sealed class ControlKeyMonitor : IDisposable
             return;
 
         Interlocked.Exchange(ref keyState, 0);
+        Interlocked.Increment(ref _controlPressGeneration);
+
         if (!IsControlDown && Interlocked.Exchange(ref _chordUsed, 0) == 0)
         {
             _dispatcher.BeginInvoke(new Action(() =>
@@ -131,6 +138,32 @@ public sealed class ControlKeyMonitor : IDisposable
                     ControlTapped?.Invoke();
             }), DispatcherPriority.Background);
         }
+    }
+
+    private async Task NotifyControlHeldAsync(int generation)
+    {
+        // A brief tap is handled on key-up. A sustained press gets an early chance
+        // to reveal a selection already observed by UI Automation.
+        await Task.Delay(220).ConfigureAwait(false);
+
+        if (_disposed ||
+            generation != Volatile.Read(ref _controlPressGeneration) ||
+            !IsControlDown ||
+            Volatile.Read(ref _chordUsed) != 0)
+        {
+            return;
+        }
+
+        _dispatcher.BeginInvoke(new Action(() =>
+        {
+            if (!_disposed &&
+                generation == Volatile.Read(ref _controlPressGeneration) &&
+                IsControlDown &&
+                Volatile.Read(ref _chordUsed) == 0)
+            {
+                ControlHeld?.Invoke();
+            }
+        }), DispatcherPriority.Background);
     }
 
     private bool IsControlDownBeforeOtherKey()
@@ -157,7 +190,9 @@ public sealed class ControlKeyMonitor : IDisposable
         }
 
         _hookProc = null;
+        ControlHeld = null;
         ControlTapped = null;
+        Interlocked.Increment(ref _controlPressGeneration);
         Interlocked.Exchange(ref _leftControlDown, 0);
         Interlocked.Exchange(ref _rightControlDown, 0);
         Interlocked.Exchange(ref _chordUsed, 0);
