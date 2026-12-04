@@ -585,7 +585,16 @@ public partial class MainWindow : Window, IDisposable
             {
                 if (ReferenceEquals(_selectionActionPopup, popup))
                     _selectionActionPopup = null;
-                _ = RunDictionaryLookupAsync(captured);
+
+                // Let the action-bar HWND finish closing before opening the larger
+                // dictionary window. The selection snapshot is already captured.
+                Dispatcher.BeginInvoke(DispatcherPriority.Normal, new Action(() =>
+                {
+                    SelectionCaptureDiagnostics.Write(
+                        $"dictionary: words action dispatched; pid={captured.ProcessId}; " +
+                        $"length={captured.Text.Length}; source={captured.Source}");
+                    _ = RunDictionaryLookupAsync(captured);
+                }));
             };
             popup.Closed += (_, _) =>
             {
@@ -1030,9 +1039,17 @@ public partial class MainWindow : Window, IDisposable
     {
         CloseSelectionActionPopup();
         if (_busy)
+        {
+            SelectionCaptureDiagnostics.Write("dictionary: ignored because another operation is busy");
+            ShowBalloonTip("WinLens", "WinLens is busy. Try the dictionary action again in a moment.",
+                System.Windows.Forms.ToolTipIcon.Info);
             return;
+        }
 
         _busy = true;
+        SelectionCaptureDiagnostics.Write(
+            $"dictionary: lookup started; hasCapturedSelection={capturedSelection is not null}; " +
+            $"pid={capturedSelection?.ProcessId ?? 0}; source={capturedSelection?.Source ?? "none"}");
         try
         {
             SelectionCaptureResult? selected = capturedSelection;
@@ -1063,6 +1080,7 @@ public partial class MainWindow : Window, IDisposable
 
             if (selected is null || string.IsNullOrWhiteSpace(selected.Text))
             {
+                SelectionCaptureDiagnostics.Write("dictionary: no selection text available");
                 ShowBalloonTip(
                     "WinLens",
                     "Could not read selected text. Select a word or short phrase and try Ctrl+Shift+D again.",
@@ -1071,6 +1089,8 @@ public partial class MainWindow : Window, IDisposable
             }
 
             string term = selected.Text.Trim();
+            SelectionCaptureDiagnostics.Write(
+                $"dictionary: selected term accepted; length={term.Length}; source={selected.Source}");
             if (term.Length > 100 || term.Any(char.IsControl))
             {
                 ShowBalloonTip(
@@ -1095,10 +1115,17 @@ public partial class MainWindow : Window, IDisposable
             };
 
             popup.ShowNearSelection();
+            popup.Activate();
+            SelectionCaptureDiagnostics.Write(
+                $"dictionary: lookup window shown; termLength={term.Length}");
             await popup.LoadEntryAsync();
+            SelectionCaptureDiagnostics.Write("dictionary: entry loading completed");
         }
         catch (Exception ex)
         {
+            SelectionCaptureDiagnostics.Write(
+                $"dictionary: lookup failed: {ex.GetType().FullName}: {ex.Message}" +
+                $"{Environment.NewLine}{ex.StackTrace}");
             ShowBalloonTip("WinLens", $"Dictionary lookup failed: {ex.Message}", System.Windows.Forms.ToolTipIcon.Error);
         }
         finally
