@@ -18,6 +18,12 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- Use WinForms only for the native tray icon; keep its SDK global imports out of this WPF app. -->
+    <Using Remove="System.Drawing" />
+    <Using Remove="System.Windows.Forms" />
+  </ItemGroup>
+
+  <ItemGroup>
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4370.26" />
     <!-- System.Drawing.Common ships in-box with the .NET 10 Windows Desktop runtime,
          so no explicit PackageReference is needed (it was required on .NET 8). -->
