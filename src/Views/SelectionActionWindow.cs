@@ -30,12 +30,12 @@ public sealed class SelectionActionWindow : Window
         _anchor = selection.Bounds;
 
         Title = "WinLens selection actions";
-        Width = 190;
-        Height = 44;
-        MinWidth = 190;
-        MinHeight = 44;
-        MaxWidth = 190;
-        MaxHeight = 44;
+        Width = 202;
+        Height = 46;
+        MinWidth = 202;
+        MinHeight = 46;
+        MaxWidth = 202;
+        MaxHeight = 46;
         WindowStartupLocation = WindowStartupLocation.Manual;
         WindowStyle = WindowStyle.None;
         ResizeMode = ResizeMode.NoResize;
@@ -65,20 +65,28 @@ public sealed class SelectionActionWindow : Window
         };
 
         var translate = MakeButton("paragraphs", 94, primary: true);
+        translate.ToolTip = "Translate the selected paragraph or text";
         translate.Click += (_, _) =>
         {
             var captured = Selection;
+            SelectionCaptureDiagnostics.Write(
+                $"action-popup: paragraphs clicked; pid={captured.ProcessId}; length={captured.Text.Length}");
             Close();
-            TranslateRequested?.Invoke(captured);
+            Dispatcher.BeginInvoke(DispatcherPriority.Normal,
+                new Action(() => TranslateRequested?.Invoke(captured)));
         };
         actions.Children.Add(translate);
 
-        var lookup = MakeButton("words", 66);
+        var lookup = MakeButton("words", 76);
+        lookup.ToolTip = "Look up the selected word";
         lookup.Click += (_, _) =>
         {
             var captured = Selection;
+            SelectionCaptureDiagnostics.Write(
+                $"action-popup: words clicked; pid={captured.ProcessId}; length={captured.Text.Length}");
             Close();
-            DictionaryLookupRequested?.Invoke(captured);
+            Dispatcher.BeginInvoke(DispatcherPriority.Normal,
+                new Action(() => DictionaryLookupRequested?.Invoke(captured)));
         };
         actions.Children.Add(lookup);
 
