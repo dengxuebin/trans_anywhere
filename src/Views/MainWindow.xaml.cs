@@ -1,10 +1,12 @@
 using System;
 using System.Diagnostics;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Input;
+using System.Windows.Threading;
 using Hardcodet.Wpf.TaskbarNotification;
 using WinLens.Layout;
 using WinLens.Models;
@@ -18,6 +20,12 @@ namespace WinLens.Views;
 
 public partial class MainWindow : Window, IDisposable
 {
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
+
     // Distinct ids: both hotkeys are registered against this window's HWND and WM_HOTKEY
     // is dispatched by id, so they must not collide.
     private const int FullScreenHotkeyId = 0xB001;
@@ -41,6 +49,12 @@ public partial class MainWindow : Window, IDisposable
     private TextSelectionMonitor? _textSelectionMonitor;
     private LeftMouseReleaseMonitor? _leftMouseReleaseMonitor;
     private SelectionActionWindow? _selectionActionPopup;
+    private DispatcherTimer? _sumatraSelectionPollTimer;
+    private bool _sumatraSelectionPollInProgress;
+    private string? _sumatraPollCandidateKey;
+    private int _sumatraPollStableCount;
+    private string? _lastPublishedSumatraSelectionKey;
+    private DateTime _lastSumatraPollDiagnosticUtc = DateTime.MinValue;
     private bool _selectionHotkeyLive;
     private bool _dictionaryHotkeyLive;
     private string? _selectionHotkeyRegistrationError;
@@ -97,6 +111,19 @@ public partial class MainWindow : Window, IDisposable
                 " You can still use Ctrl+Shift+Y and Ctrl+Shift+D.",
                 BalloonIcon.Warning);
         }
+
+        // Poll while SumatraPDF is the foreground application. This is a fallback
+        // for providers that raise UIA selection events unreliably and avoids relying
+        // on the global mouse hook / point hit-test to discover a new selection.
+        _sumatraSelectionPollTimer = new DispatcherTimer(
+            DispatcherPriority.Background, Dispatcher)
+        {
+            Interval = TimeSpan.FromMilliseconds(250)
+        };
+        _sumatraSelectionPollTimer.Tick += OnSumatraSelectionPollTick;
+        _sumatraSelectionPollTimer.Start();
+        SelectionCaptureDiagnostics.Write(
+            $"startup: Sumatra selection poller started; mouseHook={_leftMouseReleaseMonitor is not null}");
 
         if (!fullOk || !regionOk)
         {
@@ -351,27 +378,27 @@ public partial class MainWindow : Window, IDisposable
             return;
         }
 
+        SelectionCaptureDiagnostics.Write(
+            $"mouse-up: pid={processId}, point=({mousePoint.X:0},{mousePoint.Y:0})");
+
         // Wait for SumatraPDF to finish applying the drag / double-click selection.
         await Task.Delay(180);
         if (_busy || _settingsWindow is { IsVisible: true })
             return;
 
-        // Resolve the element under the actual mouse-up point. Sumatra's Document
-        // provider is a custom UIA fragment and may not be the focused element.
-        // Requiring a Document ancestor also prevents toolbar/tab clicks from
-        // reusing a previous PDF selection.
         var pointCapture = await _selectionCapture.TryCaptureAtPointAsync(
             mousePoint, processId);
-        if (!pointCapture.IsDocument)
-        {
-            CloseSelectionActionPopup();
-            return;
-        }
+        SelectionCaptureDiagnostics.Write(
+            $"mouse-up UIA hit-test: document={pointCapture.IsDocument}, " +
+            $"textLength={pointCapture.Selection?.Text.Length ?? 0}, " +
+            $"control={pointCapture.Selection?.ControlType ?? "none"}");
 
-        // Attempt clipboard capture even when UIA returned no selected range.
-        // The previous implementation returned early on a null UIA result, so its
-        // Ctrl+C fallback was never reached for precisely those Sumatra selections
-        // where it was needed most.
+        // Sumatra exposes a custom Page -> Document raw fragment chain. When that
+        // chain is found, use the exact copy as preferred text. If hit-testing misses,
+        // the foreground poller below still gets an independent chance to read UIA.
+        if (!pointCapture.IsDocument)
+            return;
+
         var copiedSelection = await _clipboardSelectionCapture.TryCaptureAsync(
             expectedProcessId: processId);
 
@@ -380,19 +407,115 @@ public partial class MainWindow : Window, IDisposable
             ? copiedSelection with { Bounds = uiAutomationSelection?.Bounds }
             : uiAutomationSelection;
 
-        if (selected is null || string.IsNullOrWhiteSpace(selected.Text))
-        {
-            CloseSelectionActionPopup();
-            return;
-        }
+        SelectionCaptureDiagnostics.Write(
+            $"mouse-up capture: clipboardLength={copiedSelection?.Text.Length ?? 0}, " +
+            $"uiaLength={uiAutomationSelection?.Text.Length ?? 0}, " +
+            $"chosenSource={selected?.Source ?? "none"}");
 
-        // The point hit-test above establishes that the pointer is in the PDF
-        // document. Use the range geometry for placement when available, otherwise
-        // anchor the action bar at the mouse-up point.
+        if (selected is null || string.IsNullOrWhiteSpace(selected.Text))
+            return;
+
         if (selected.Bounds is null)
             selected = selected with { Bounds = new Rect(mousePoint.X, mousePoint.Y, 1, 1) };
 
         OnTextSelectionChanged(selected);
+    }
+
+    private async void OnSumatraSelectionPollTick(object? sender, EventArgs e)
+    {
+        if (_sumatraSelectionPollInProgress ||
+            _busy ||
+            _settingsWindow is { IsVisible: true })
+        {
+            return;
+        }
+
+        int processId = GetForegroundProcessId();
+        if (processId == 0 || !IsSumatraPdfProcess(processId))
+            return;
+
+        _sumatraSelectionPollInProgress = true;
+        try
+        {
+            var selection = await _selectionCapture.TryCaptureAsync();
+            if (selection is null ||
+                selection.ProcessId != processId ||
+                string.IsNullOrWhiteSpace(selection.Text))
+            {
+                _sumatraPollCandidateKey = null;
+                _sumatraPollStableCount = 0;
+                _lastPublishedSumatraSelectionKey = null;
+
+                if (_selectionActionPopup is not null &&
+                    _selectionActionPopup.Selection.ProcessId == processId)
+                {
+                    CloseSelectionActionPopup();
+                }
+
+                if (DateTime.UtcNow - _lastSumatraPollDiagnosticUtc > TimeSpan.FromSeconds(5))
+                {
+                    SelectionCaptureDiagnostics.Write(
+                        $"poll: foreground Sumatra pid={processId}; UIA selection empty");
+                    _lastSumatraPollDiagnosticUtc = DateTime.UtcNow;
+                }
+
+                return;
+            }
+
+            string key = BuildSelectionFingerprint(selection);
+            if (string.Equals(key, _sumatraPollCandidateKey, StringComparison.Ordinal))
+            {
+                _sumatraPollStableCount++;
+            }
+            else
+            {
+                _sumatraPollCandidateKey = key;
+                _sumatraPollStableCount = 1;
+            }
+
+            // Require two consecutive matching snapshots so the action bar does not
+            // appear while the user is still dragging across the page.
+            if (_sumatraPollStableCount < 2 ||
+                string.Equals(key, _lastPublishedSumatraSelectionKey, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            _lastPublishedSumatraSelectionKey = key;
+            SelectionCaptureDiagnostics.Write(
+                $"poll: stable UIA selection captured; pid={processId}, " +
+                $"length={selection.Text.Length}, control={selection.ControlType ?? "unknown"}, " +
+                $"bounds={(selection.Bounds is Rect b ? $"{b.X:0},{b.Y:0},{b.Width:0},{b.Height:0}" : "none")}");
+            OnTextSelectionChanged(selection);
+        }
+        catch (Exception ex)
+        {
+            SelectionCaptureDiagnostics.Write(
+                $"poll error: {ex.GetType().Name}: {ex.Message}");
+        }
+        finally
+        {
+            _sumatraSelectionPollInProgress = false;
+        }
+    }
+
+    private static string BuildSelectionFingerprint(SelectionCaptureResult selection)
+    {
+        if (selection.Bounds is not Rect bounds)
+            return selection.Text;
+
+        return $"{selection.Text}\\u001f{Math.Round(bounds.X)}," +
+               $"{Math.Round(bounds.Y)},{Math.Round(bounds.Width)},{Math.Round(bounds.Height)}";
+    }
+
+    private static int GetForegroundProcessId()
+    {
+        IntPtr hwnd = GetForegroundWindow();
+        if (hwnd == IntPtr.Zero)
+            return 0;
+
+        _ = GetWindowThreadProcessId(hwnd, out uint processId);
+        return processId <= int.MaxValue ? (int)processId : 0;
     }
 
     private void CloseSelectionActionPopup()
@@ -857,6 +980,12 @@ public partial class MainWindow : Window, IDisposable
 
     public void Dispose()
     {
+        if (_sumatraSelectionPollTimer is not null)
+        {
+            _sumatraSelectionPollTimer.Stop();
+            _sumatraSelectionPollTimer.Tick -= OnSumatraSelectionPollTick;
+            _sumatraSelectionPollTimer = null;
+        }
         _textSelectionMonitor?.Dispose();
         _textSelectionMonitor = null;
         _leftMouseReleaseMonitor?.Dispose();
