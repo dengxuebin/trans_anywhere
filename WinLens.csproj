@@ -5,6 +5,7 @@
     <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
     <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
     <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
     <RootNamespace>WinLens</RootNamespace>
     <AssemblyName>WinLens</AssemblyName>
     <ApplicationManifest>app.manifest</ApplicationManifest>
@@ -17,7 +18,6 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="Hardcodet.NotifyIcon.Wpf" Version="2.0.1" />
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4370.26" />
     <!-- System.Drawing.Common ships in-box with the .NET 10 Windows Desktop runtime,
          so no explicit PackageReference is needed (it was required on .NET 8). -->
