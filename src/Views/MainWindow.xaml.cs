@@ -52,6 +52,7 @@ public partial class MainWindow : Window, IDisposable
     private DateTime _lastObservedSelectionUtc = DateTime.MinValue;
     private DateTime _lastControlTappedUtc = DateTime.MinValue;
     private bool _selectionCaptureInProgress;
+    private bool _controlTapCapturePending;
     private SelectionActionWindow? _selectionActionPopup;
     private DispatcherTimer? _sumatraSelectionPollTimer;
     private bool _sumatraSelectionPollInProgress;
@@ -636,7 +637,10 @@ public partial class MainWindow : Window, IDisposable
     private async Task CaptureSelectionAfterControlTapAsync()
     {
         if (_selectionCaptureInProgress)
+        {
+            _controlTapCapturePending = true;
             return;
+        }
 
         int processId = GetForegroundProcessId();
         if (processId == 0 || processId == Environment.ProcessId)
@@ -725,6 +729,11 @@ public partial class MainWindow : Window, IDisposable
         finally
         {
             _selectionCaptureInProgress = false;
+            if (_controlTapCapturePending)
+            {
+                _controlTapCapturePending = false;
+                _ = CaptureSelectionAfterControlTapAsync();
+            }
         }
     }
 
@@ -737,18 +746,86 @@ public partial class MainWindow : Window, IDisposable
         }
 
         if (_busy || _settingsWindow is { IsVisible: true } ||
-            _lastObservedSelection is not { } selection ||
-            DateTime.UtcNow - _lastObservedSelectionUtc > TimeSpan.FromSeconds(5) ||
-            GetForegroundProcessId() != selection.ProcessId)
+            _controlKeyMonitor?.IsStandaloneControlDown != true)
         {
             return;
         }
 
-        _lastControlTappedUtc = DateTime.UtcNow;
-        SelectionCaptureDiagnostics.Write(
-            $"control-held: reuse cached selection; pid={selection.ProcessId}; " +
-            $"source={selection.Source}; length={selection.Text.Length}");
-        OnTextSelectionChanged(selection);
+        if (_selectionCaptureInProgress)
+            return;
+
+        _ = CaptureSelectionWhileControlHeldAsync();
+    }
+
+    private async Task CaptureSelectionWhileControlHeldAsync()
+    {
+        int processId = GetForegroundProcessId();
+        if (processId == 0 || processId == Environment.ProcessId)
+            return;
+
+        _selectionCaptureInProgress = true;
+        try
+        {
+            SelectionCaptureResult? selected = null;
+
+            // Reuse a fresh browser UIA selection immediately. Sumatra does not
+            // reliably expose that provider, so send C while the physical Ctrl
+            // remains down and read the clipboard without releasing Ctrl.
+            if (_lastObservedSelection is { } cached &&
+                cached.ProcessId == processId &&
+                string.Equals(cached.Source, "uia-text-selection", StringComparison.Ordinal) &&
+                DateTime.UtcNow - _lastObservedSelectionUtc <= TimeSpan.FromSeconds(5))
+            {
+                selected = cached;
+            }
+            else
+            {
+                selected = await _clipboardSelectionCapture.TryCaptureAsync(
+                    expectedProcessId: processId,
+                    controlAlreadyDown: true);
+                selected ??= await _selectionCapture.TryCaptureAsync();
+            }
+
+            if (selected is null ||
+                string.IsNullOrWhiteSpace(selected.Text) ||
+                selected.ProcessId != processId ||
+                GetForegroundProcessId() != processId)
+            {
+                SelectionCaptureDiagnostics.Write(
+                    $"control-held: no selection captured; pid={processId}");
+                return;
+            }
+
+            if (selected.Bounds is null &&
+                _lastObservedSelection is { } geometry &&
+                geometry.ProcessId == selected.ProcessId)
+            {
+                selected = selected with { Bounds = geometry.Bounds };
+            }
+
+            _lastObservedSelection = selected;
+            _lastObservedSelectionUtc = DateTime.UtcNow;
+            _lastControlTappedUtc = DateTime.UtcNow;
+            SelectionCaptureDiagnostics.Write(
+                $"control-held: selection captured; source={selected.Source}; " +
+                $"length={selected.Text.Length}; hasBounds={selected.Bounds is not null}");
+            OnTextSelectionChanged(selected);
+        }
+        catch (Exception ex)
+        {
+            SelectionCaptureDiagnostics.Write(
+                $"control-held capture failed: {ex.GetType().FullName}: {ex.Message}" +
+                $"{Environment.NewLine}{ex.StackTrace}");
+        }
+        finally
+        {
+            _selectionCaptureInProgress = false;
+            if (_controlTapCapturePending)
+            {
+                _controlTapCapturePending = false;
+                _ = CaptureSelectionAfterControlTapAsync();
+            }
+        }
     }
 
     private bool IsControlGestureActive() =>
