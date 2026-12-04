@@ -104,7 +104,7 @@ public sealed class DictionaryLookupWindow : Window
         AllowsTransparency = false;
         Background = new SolidColorBrush(Color.FromRgb(30, 34, 43));
         ShowInTaskbar = false;
-        ShowActivated = false;
+        ShowActivated = true;
         Topmost = true;
 
         var root = new Border
@@ -818,6 +818,7 @@ public sealed class DictionaryLookupWindow : Window
     public void ShowNearSelection()
     {
         Show();
+        Activate();
         Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(PositionNearSelection));
     }
 
