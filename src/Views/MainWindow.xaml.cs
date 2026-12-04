@@ -742,7 +742,7 @@ public partial class MainWindow : Window, IDisposable
         try
         {
             using var process = Process.GetProcessById(processId);
-            return string.Equals(process.ProcessName, "SumatraPDF", StringComparison.OrdinalIgnoreCase);
+            return process.ProcessName.StartsWith("SumatraPDF", StringComparison.OrdinalIgnoreCase);
         }
         catch (ArgumentException)
         {
