@@ -56,6 +56,8 @@ public partial class MainWindow : Window, IDisposable
     private string? _lastPublishedSumatraSelectionKey;
     private DateTime _lastSumatraPollDiagnosticUtc = DateTime.MinValue;
     private int _lastObservedForegroundProcessId = -1;
+    private IntPtr _lastSumatraHitWindow;
+    private Point _lastSumatraMousePoint;
     private bool _selectionHotkeyLive;
     private bool _dictionaryHotkeyLive;
     private string? _selectionHotkeyRegistrationError;
@@ -372,7 +374,8 @@ public partial class MainWindow : Window, IDisposable
         popup.ShowNearSelection();
     }
 
-    private async void OnGlobalLeftButtonReleased(int processId, Point mousePoint)
+    private async void OnGlobalLeftButtonReleased(
+        int processId, IntPtr hitWindow, Point mousePoint)
     {
         if (!IsSumatraPdfProcess(processId) ||
             _busy ||
@@ -381,38 +384,37 @@ public partial class MainWindow : Window, IDisposable
             return;
         }
 
-        SelectionCaptureDiagnostics.Write(
-            $"mouse-up: pid={processId}, point=({mousePoint.X:0},{mousePoint.Y:0})");
+        _lastSumatraHitWindow = hitWindow;
+        _lastSumatraMousePoint = mousePoint;
 
-        // Wait for SumatraPDF to finish applying the drag / double-click selection.
+        SelectionCaptureDiagnostics.Write(
+            $"mouse-up: pid={processId}, hwnd=0x{hitWindow.ToInt64():X}, " +
+            $"point=({mousePoint.X:0},{mousePoint.Y:0})");
+
         await Task.Delay(180);
         if (_busy || _settingsWindow is { IsVisible: true })
             return;
 
-        var pointCapture = await _selectionCapture.TryCaptureAtPointAsync(
-            mousePoint, processId);
-        SelectionCaptureDiagnostics.Write(
-            $"mouse-up UIA hit-test: document={pointCapture.IsDocument}, " +
-            $"textLength={pointCapture.Selection?.Text.Length ?? 0}, " +
-            $"control={pointCapture.Selection?.ControlType ?? "none"}");
+        var capture = await _selectionCapture.TryCaptureFromWindowAsync(
+            hitWindow, mousePoint, processId);
 
-        // Sumatra exposes a custom Page -> Document raw fragment chain. When that
-        // chain is found, use the exact copy as preferred text. If hit-testing misses,
-        // the foreground poller below still gets an independent chance to read UIA.
-        if (!pointCapture.IsDocument)
+        SelectionCaptureDiagnostics.Write(
+            $"mouse-up UIA host traversal: document={capture.IsDocument}, " +
+            $"textLength={capture.Selection?.Text.Length ?? 0}, trace={capture.Trace}");
+
+        if (!capture.IsDocument)
             return;
 
         var copiedSelection = await _clipboardSelectionCapture.TryCaptureAsync(
             expectedProcessId: processId);
 
-        var uiAutomationSelection = pointCapture.Selection;
         SelectionCaptureResult? selected = copiedSelection is not null
-            ? copiedSelection with { Bounds = uiAutomationSelection?.Bounds }
-            : uiAutomationSelection;
+            ? copiedSelection with { Bounds = capture.Selection?.Bounds }
+            : capture.Selection;
 
         SelectionCaptureDiagnostics.Write(
             $"mouse-up capture: clipboardLength={copiedSelection?.Text.Length ?? 0}, " +
-            $"uiaLength={uiAutomationSelection?.Text.Length ?? 0}, " +
+            $"uiaLength={capture.Selection?.Text.Length ?? 0}, " +
             $"chosenSource={selected?.Source ?? "none"}");
 
         if (selected is null || string.IsNullOrWhiteSpace(selected.Text))
@@ -461,8 +463,14 @@ public partial class MainWindow : Window, IDisposable
         _sumatraSelectionPollInProgress = true;
         try
         {
-            var selection = await _selectionCapture.TryCaptureAsync();
-            if (selection is null ||
+            if (_lastSumatraHitWindow == IntPtr.Zero)
+                return;
+
+            var capture = await _selectionCapture.TryCaptureFromWindowAsync(
+                _lastSumatraHitWindow, _lastSumatraMousePoint, processId);
+            var selection = capture.Selection;
+
+            if (!capture.IsDocument || selection is null ||
                 selection.ProcessId != processId ||
                 string.IsNullOrWhiteSpace(selection.Text))
             {
@@ -479,7 +487,8 @@ public partial class MainWindow : Window, IDisposable
                 if (DateTime.UtcNow - _lastSumatraPollDiagnosticUtc > TimeSpan.FromSeconds(5))
                 {
                     SelectionCaptureDiagnostics.Write(
-                        $"poll: foreground Sumatra pid={processId}; UIA selection empty");
+                        $"poll: foreground Sumatra pid={processId}; UIA selection empty; " +
+                        $"hwnd=0x{_lastSumatraHitWindow.ToInt64():X}; trace={capture.Trace}");
                     _lastSumatraPollDiagnosticUtc = DateTime.UtcNow;
                 }
 
