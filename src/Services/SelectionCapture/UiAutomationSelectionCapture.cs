@@ -231,7 +231,7 @@ public sealed class UiAutomationSelectionCapture
             if (selected is not null)
                 return selected;
 
-            current = GetControlParent(current);
+            current = GetRawParent(current);
         }
 
         return null;
@@ -366,18 +366,6 @@ public sealed class UiAutomationSelectionCapture
         try
         {
             return TreeWalker.RawViewWalker.GetParent(element);
-        }
-        catch (Exception ex) when (IsRecoverableAutomationException(ex))
-        {
-            return null;
-        }
-    }
-
-    private static AutomationElement? GetControlParent(AutomationElement element)
-    {
-        try
-        {
-            return TreeWalker.ControlViewWalker.GetParent(element);
         }
         catch (Exception ex) when (IsRecoverableAutomationException(ex))
         {
