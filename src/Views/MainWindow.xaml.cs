@@ -445,26 +445,47 @@ public partial class MainWindow : Window, IDisposable
 
         CloseSelectionActionPopup();
 
-        var popup = new SelectionActionWindow(selection);
-        _selectionActionPopup = popup;
-        popup.TranslateRequested += captured =>
+        SelectionActionWindow? popup = null;
+        try
         {
-            if (ReferenceEquals(_selectionActionPopup, popup))
-                _selectionActionPopup = null;
-            _ = RunTranslateSelectionAsync(captured);
-        };
-        popup.DictionaryLookupRequested += captured =>
+            SelectionCaptureDiagnostics.Write(
+                $"action-popup: create requested; pid={selection.ProcessId}; source={selection.Source}; " +
+                $"length={selection.Text.Length}; hasBounds={selection.Bounds is not null}");
+
+            popup = new SelectionActionWindow(selection);
+            _selectionActionPopup = popup;
+            popup.TranslateRequested += captured =>
+            {
+                if (ReferenceEquals(_selectionActionPopup, popup))
+                    _selectionActionPopup = null;
+                _ = RunTranslateSelectionAsync(captured);
+            };
+            popup.DictionaryLookupRequested += captured =>
+            {
+                if (ReferenceEquals(_selectionActionPopup, popup))
+                    _selectionActionPopup = null;
+                _ = RunDictionaryLookupAsync(captured);
+            };
+            popup.Closed += (_, _) =>
+            {
+                if (ReferenceEquals(_selectionActionPopup, popup))
+                    _selectionActionPopup = null;
+            };
+
+            popup.ShowNearSelection();
+            SelectionCaptureDiagnostics.Write("action-popup: shown");
+        }
+        catch (Exception ex)
         {
-            if (ReferenceEquals(_selectionActionPopup, popup))
+            if (popup is not null && ReferenceEquals(_selectionActionPopup, popup))
                 _selectionActionPopup = null;
-            _ = RunDictionaryLookupAsync(captured);
-        };
-        popup.Closed += (_, _) =>
-        {
-            if (ReferenceEquals(_selectionActionPopup, popup))
-                _selectionActionPopup = null;
-        };
-        popup.ShowNearSelection();
+
+            SelectionCaptureDiagnostics.Write(
+                $"action-popup pipeline failed: {ex.GetType().FullName}: {ex.Message}" +
+                $"{Environment.NewLine}{ex.StackTrace}");
+            try { popup?.Close(); }
+            catch { /* best-effort cleanup after a failed HWND creation */ }
+        }
     }
 
     private void OnGlobalLeftButtonReleased(
@@ -705,7 +726,11 @@ public partial class MainWindow : Window, IDisposable
         var popup = _selectionActionPopup;
         _selectionActionPopup = null;
         try { popup.Close(); }
-        catch (InvalidOperationException) { /* the popup is already closing */ }
+        catch (Exception ex)
+        {
+            SelectionCaptureDiagnostics.Write(
+                $"action-popup close failed: {ex.GetType().FullName}: {ex.Message}");
+        }
     }
 
     // ---------------- Entry points ----------------
