@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -110,6 +111,176 @@ public sealed class UiAutomationSelectionCapture
         {
             return null;
         }
+    }
+
+    /// <summary>
+    /// Enters the UIA tree through the native window under the pointer. SumatraPDF
+    /// registers its custom fragment root on the canvas HWND via WM_GETOBJECT, so
+    /// FromHandle(canvas) is a more direct entry point than a desktop FromPoint query.
+    /// Native parent HWNDs are also tried in case WindowFromPoint returns a child.
+    /// </summary>
+    public async Task<(bool IsDocument, SelectionCaptureResult? Selection, string Trace)>
+        TryCaptureFromWindowAsync(
+            IntPtr hitWindow,
+            Point screenPoint,
+            int expectedProcessId,
+            CancellationToken cancellationToken = default)
+    {
+        var work = Task.Run(() =>
+        {
+            var trace = new StringBuilder();
+            IntPtr hwnd = hitWindow;
+
+            for (int handleDepth = 0; hwnd != IntPtr.Zero && handleDepth < 12; handleDepth++)
+            {
+                try
+                {
+                    _ = GetWindowThreadProcessId(hwnd, out uint nativePid);
+                    trace.Append($"hwnd=0x{hwnd.ToInt64():X}/pid={nativePid}");
+
+                    if (nativePid == unchecked((uint)expectedProcessId))
+                    {
+                        AutomationElement host = AutomationElement.FromHandle(hwnd);
+                        int hostPid = host.Current.ProcessId;
+                        trace.Append($"/host={DescribeElement(host)}");
+
+                        if (hostPid == expectedProcessId)
+                        {
+                            var found = FindDocumentInRawTree(
+                                host, screenPoint, expectedProcessId, trace);
+                            if (found.IsDocument)
+                            {
+                                trace.Append($"/document=true/textLength={found.Selection?.Text.Length ?? 0}");
+                                return (true, found.Selection, LimitTrace(trace));
+                            }
+                        }
+                        else
+                        {
+                            trace.Append($"/hostPidMismatch");
+                        }
+                    }
+                    else
+                    {
+                        trace.Append("/nativePidMismatch");
+                    }
+                }
+                catch (Exception ex) when (IsRecoverableAutomationException(ex))
+                {
+                    trace.Append($"/error={ex.GetType().Name}:{ex.Message}");
+                }
+
+                trace.Append(';');
+                hwnd = GetParent(hwnd);
+            }
+
+            return (false, (SelectionCaptureResult?)null, LimitTrace(trace));
+        }, CancellationToken.None);
+
+        try
+        {
+            return await work.WaitAsync(_timeout, cancellationToken).ConfigureAwait(false);
+        }
+        catch (TimeoutException)
+        {
+            return (false, null, "timeout");
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex) when (IsRecoverableAutomationException(ex))
+        {
+            return (false, null, $"{ex.GetType().Name}:{ex.Message}");
+        }
+    }
+
+    private (bool IsDocument, SelectionCaptureResult? Selection) FindDocumentInRawTree(
+        AutomationElement root,
+        Point screenPoint,
+        int processId,
+        StringBuilder trace)
+    {
+        var pending = new Queue<(AutomationElement Element, int Depth)>();
+        pending.Enqueue((root, 0));
+        int visited = 0;
+
+        while (pending.Count > 0 && visited < 256)
+        {
+            var (element, depth) = pending.Dequeue();
+            visited++;
+
+            try
+            {
+                var current = element.Current;
+                if (current.ProcessId != processId)
+                    continue;
+
+                bool isDocument = current.ControlType == ControlType.Document;
+                bool hasTextPattern = current.IsTextPatternAvailable;
+
+                if (isDocument || hasTextPattern)
+                {
+                    Rect bounds = current.BoundingRectangle;
+                    bool pointInside = !bounds.IsEmpty && bounds.Contains(screenPoint);
+                    trace.Append(
+                        $"/node={current.ControlType?.ProgrammaticName ?? "unknown"}" +
+                        $",class={current.ClassName},hwnd=0x{current.NativeWindowHandle:X}" +
+                        $",depth={depth},pointInside={pointInside}");
+
+                    if (isDocument && pointInside)
+                    {
+                        return (true, TryReadTextSelection(element, processId));
+                    }
+
+                    if (!isDocument)
+                    {
+                        var selected = TryReadTextSelection(element, processId);
+                        if (selected is not null)
+                            return (true, selected);
+                    }
+                }
+
+                if (depth >= 8)
+                    continue;
+
+                AutomationElement? child = TreeWalker.RawViewWalker.GetFirstChild(element);
+                int siblings = 0;
+                while (child is not null && siblings < 64)
+                {
+                    pending.Enqueue((child, depth + 1));
+                    child = TreeWalker.RawViewWalker.GetNextSibling(child);
+                    siblings++;
+                }
+            }
+            catch (Exception ex) when (IsRecoverableAutomationException(ex))
+            {
+                trace.Append($"/nodeError={ex.GetType().Name}");
+            }
+        }
+
+        trace.Append($"/visited={visited}/documentNotFound");
+        return (false, null);
+    }
+
+    private static string DescribeElement(AutomationElement element)
+    {
+        try
+        {
+            var current = element.Current;
+            return $"{current.ControlType?.ProgrammaticName},class={current.ClassName}," +
+                   $"hwnd=0x{current.NativeWindowHandle:X},textPattern={current.IsTextPatternAvailable}";
+        }
+        catch (Exception ex) when (IsRecoverableAutomationException(ex))
+        {
+            return $"unavailable:{ex.GetType().Name}";
+        }
+    }
+
+    private static string LimitTrace(StringBuilder trace)
+    {
+        const int maxLength = 3_000;
+        string value = trace.ToString();
+        return value.Length <= maxLength ? value : value[..maxLength];
     }
 
     /// <summary>
@@ -360,6 +531,12 @@ public sealed class UiAutomationSelectionCapture
         double.IsFinite(rect.Height) &&
         rect.Width > 0 &&
         rect.Height > 0;
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetParent(IntPtr hwnd);
+
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
 
     private static AutomationElement? GetRawParent(AutomationElement element)
     {
