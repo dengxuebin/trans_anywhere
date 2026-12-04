@@ -231,7 +231,7 @@ public partial class MainWindow : Window, IDisposable
                 Padding = new System.Windows.Forms.Padding(12, 7, 12, 2),
                 Margin = System.Windows.Forms.Padding.Empty
             };
-            var menuHint = new System.Windows.Forms.ToolStripLabel("Select text, then tap Ctrl")
+            var menuHint = new System.Windows.Forms.ToolStripLabel("Select text, then tap or hold Ctrl")
             {
                 Enabled = false,
                 Font = new System.Drawing.Font("Segoe UI", 8F),
@@ -558,7 +558,7 @@ public partial class MainWindow : Window, IDisposable
         }
 
         // Do not interfere with ordinary selection workflows. A standalone Ctrl
-        // tap is the explicit reveal gesture; Ctrl combinations remain untouched.
+        // tap or sustained Ctrl press is the explicit reveal gesture; chords remain untouched.
         if (!IsControlGestureActive())
         {
             CloseSelectionActionPopup();
@@ -629,6 +629,15 @@ public partial class MainWindow : Window, IDisposable
 
         if (_busy || _settingsWindow is { IsVisible: true })
             return;
+
+        if (_selectionActionPopup is { IsVisible: true } existing &&
+            existing.Selection.ProcessId == GetForegroundProcessId() &&
+            DateTime.UtcNow - _lastObservedSelectionUtc <= TimeSpan.FromSeconds(3))
+        {
+            SelectionCaptureDiagnostics.Write(
+                "control-tap: skipped duplicate capture because the action bar is already visible");
+            return;
+        }
 
         _lastControlTappedUtc = DateTime.UtcNow;
         _ = CaptureSelectionAfterControlTapAsync();
