@@ -60,13 +60,6 @@ public partial class MainWindow : Window, IDisposable
     private int _lastObservedForegroundProcessId = -1;
     private IntPtr _lastSumatraHitWindow;
     private Point _lastSumatraMousePoint;
-    // Coalesce rapid Sumatra mouse-up events so clipboard snapshots and synthetic Ctrl+C
-    // operations never overlap (the Windows clipboard is shared system-wide).
-    private bool _sumatraMouseCaptureInProgress;
-    private bool _sumatraMouseCapturePending;
-    private int _pendingSumatraProcessId;
-    private IntPtr _pendingSumatraHitWindow;
-    private Point _pendingSumatraMousePoint;
     private bool _selectionHotkeyLive;
     private bool _dictionaryHotkeyLive;
     private string? _selectionHotkeyRegistrationError;
@@ -673,137 +666,23 @@ public partial class MainWindow : Window, IDisposable
         }
     }
 
-    private bool IsControlGestureActive()
-    {
-        bool controlIsDown = _controlKeyMonitor?.IsControlDown == true;
-        bool controlWasJustTapped =
-            DateTime.UtcNow - _lastControlTappedUtc <= TimeSpan.FromSeconds(3);
-        return controlIsDown || controlWasJustTapped;
-    }
+    private bool IsControlGestureActive() =>
+        DateTime.UtcNow - _lastControlTappedUtc <= TimeSpan.FromSeconds(3);
 
     private void OnGlobalLeftButtonReleased(
         int processId, IntPtr hitWindow, Point mousePoint)
     {
-        if (!IsSumatraPdfProcess(processId) ||
-            !IsControlGestureActive() ||
-            _busy ||
-            _settingsWindow is { IsVisible: true })
-        {
+        if (!IsSumatraPdfProcess(processId))
             return;
-        }
 
+        // Remember the last Sumatra canvas hit for its UIA polling fallback. The
+        // Ctrl-tap handler owns selection capture for all apps, including Sumatra,
+        // so we do not race two synthetic Ctrl+C operations on the shared clipboard.
         _lastSumatraHitWindow = hitWindow;
         _lastSumatraMousePoint = mousePoint;
-
-        SelectionCaptureDiagnostics.Write(
-            $"mouse-up: pid={processId}, hwnd=0x{hitWindow.ToInt64():X}, " +
-            $"point=({mousePoint.X:0},{mousePoint.Y:0})");
-
-        // Keep only the newest release while a capture is running. This prevents
-        // concurrent synthetic Ctrl+C operations from racing over the global clipboard.
-        _pendingSumatraProcessId = processId;
-        _pendingSumatraHitWindow = hitWindow;
-        _pendingSumatraMousePoint = mousePoint;
-        _sumatraMouseCapturePending = true;
-
-        if (_sumatraMouseCaptureInProgress)
-            return;
-
-        _sumatraMouseCaptureInProgress = true;
-        _ = ProcessPendingSumatraMouseCapturesAsync();
     }
 
-    private async Task ProcessPendingSumatraMouseCapturesAsync()
-    {
-        try
-        {
-            while (_sumatraMouseCapturePending)
-            {
-                _sumatraMouseCapturePending = false;
-                int processId = _pendingSumatraProcessId;
-                IntPtr hitWindow = _pendingSumatraHitWindow;
-                Point mousePoint = _pendingSumatraMousePoint;
-
-                // Give Sumatra time to commit the final selection range after mouse-up.
-                await Task.Delay(180);
-                if (_busy || _settingsWindow is { IsVisible: true } ||
-                    !IsSumatraPdfProcess(processId))
-                {
-                    continue;
-                }
-
-                var capture = await _selectionCapture.TryCaptureFromWindowAsync(
-                    hitWindow, mousePoint, processId);
-
-                SelectionCaptureDiagnostics.Write(
-                    $"mouse-up UIA host traversal: document={capture.IsDocument}, " +
-                    $"textLength={capture.Selection?.Text.Length ?? 0}, trace={capture.Trace}");
-
-                // Clipboard capture is independent from UIA Document discovery. Some
-                // Sumatra builds expose a copyable selection but no Document UIA node.
-                var copiedSelection = await _clipboardSelectionCapture.TryCaptureAsync(
-                    expectedProcessId: processId);
-
-                SelectionCaptureResult? selected = copiedSelection is not null
-                    ? copiedSelection with { Bounds = capture.Selection?.Bounds }
-                    : capture.Selection;
-
-                SelectionCaptureDiagnostics.Write(
-                    $"mouse-up capture: document={capture.IsDocument}, " +
-                    $"clipboardLength={copiedSelection?.Text.Length ?? 0}, " +
-                    $"uiaLength={capture.Selection?.Text.Length ?? 0}, " +
-                    $"chosenSource={selected?.Source ?? "none"}");
-
-                if (selected is null || string.IsNullOrWhiteSpace(selected.Text))
-                {
-                    // A real mouse release inside Sumatra with no copyable selection
-                    // means the user clicked away from the selected text. The periodic
-                    // UIA poll cannot do this dismissal because this Sumatra build does
-                    // not expose a Document/TextPattern selection.
-                    if (_lastObservedSelection?.ProcessId == processId)
-                        _lastObservedSelection = null;
-
-                    if (_selectionActionPopup is { } currentPopup &&
-                        currentPopup.Selection.ProcessId == processId &&
-                        string.Equals(currentPopup.Selection.Source, "clipboard-copy-selection",
-                            StringComparison.Ordinal))
-                    {
-                        CloseSelectionActionPopup();
-                    }
-                    continue;
-                }
-
-                if (selected.Bounds is null)
-                    selected = selected with
-                    {
-                        Bounds = new Rect(mousePoint.X, mousePoint.Y, 1, 1)
-                    };
-
-                OnTextSelectionChanged(selected);
-            }
-        }
-        catch (Exception ex)
-        {
-            // This pipeline is initiated by a native mouse hook. An exception escaping
-            // an async-void event handler would be fatal to the WPF process, so record it
-            // here and keep the application alive for diagnosis.
-            SelectionCaptureDiagnostics.Write(
-                $"mouse-up pipeline error: {ex.GetType().FullName}: {ex.Message}{Environment.NewLine}{ex.StackTrace}");
-        }
-        finally
-        {
-            _sumatraMouseCaptureInProgress = false;
-            // The dispatcher serializes mouse-hook callbacks, but a new event may have
-            // arrived while the final await was completing. Restart rather than dropping it.
-            if (_sumatraMouseCapturePending)
-            {
-                _sumatraMouseCaptureInProgress = true;
-                _ = ProcessPendingSumatraMouseCapturesAsync();
-            }
-        }
-    }
-
-    private async void OnSumatraSelectionPollTick(object? sender, EventArgs e)
+        private async void OnSumatraSelectionPollTick(object? sender, EventArgs e)
     {
         if (_sumatraSelectionPollInProgress ||
             _busy ||
