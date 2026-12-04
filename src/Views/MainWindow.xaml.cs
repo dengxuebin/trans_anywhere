@@ -58,6 +58,13 @@ public partial class MainWindow : Window, IDisposable
     private int _lastObservedForegroundProcessId = -1;
     private IntPtr _lastSumatraHitWindow;
     private Point _lastSumatraMousePoint;
+    // Coalesce rapid Sumatra mouse-up events so clipboard snapshots and synthetic Ctrl+C
+    // operations never overlap (the Windows clipboard is shared system-wide).
+    private bool _sumatraMouseCaptureInProgress;
+    private bool _sumatraMouseCapturePending;
+    private int _pendingSumatraProcessId;
+    private IntPtr _pendingSumatraHitWindow;
+    private Point _pendingSumatraMousePoint;
     private bool _selectionHotkeyLive;
     private bool _dictionaryHotkeyLive;
     private string? _selectionHotkeyRegistrationError;
@@ -374,7 +381,7 @@ public partial class MainWindow : Window, IDisposable
         popup.ShowNearSelection();
     }
 
-    private async void OnGlobalLeftButtonReleased(
+    private void OnGlobalLeftButtonReleased(
         int processId, IntPtr hitWindow, Point mousePoint)
     {
         if (!IsSumatraPdfProcess(processId) ||
@@ -391,45 +398,92 @@ public partial class MainWindow : Window, IDisposable
             $"mouse-up: pid={processId}, hwnd=0x{hitWindow.ToInt64():X}, " +
             $"point=({mousePoint.X:0},{mousePoint.Y:0})");
 
-        // Let Sumatra finish updating its selection range before querying either
-        // provider. The native UIA tree is useful for geometry, but clipboard copy
-        // must remain an independent fallback: if the custom Document fragment is
-        // not surfaced to UIA, that must not suppress a valid Ctrl+C selection.
-        await Task.Delay(180);
-        if (_busy || _settingsWindow is { IsVisible: true })
+        // Keep only the newest release while a capture is running. This prevents
+        // concurrent synthetic Ctrl+C operations from racing over the global clipboard.
+        _pendingSumatraProcessId = processId;
+        _pendingSumatraHitWindow = hitWindow;
+        _pendingSumatraMousePoint = mousePoint;
+        _sumatraMouseCapturePending = true;
+
+        if (_sumatraMouseCaptureInProgress)
             return;
 
-        var capture = await _selectionCapture.TryCaptureFromWindowAsync(
-            hitWindow, mousePoint, processId);
+        _sumatraMouseCaptureInProgress = true;
+        _ = ProcessPendingSumatraMouseCapturesAsync();
+    }
 
-        SelectionCaptureDiagnostics.Write(
-            $"mouse-up UIA host traversal: document={capture.IsDocument}, " +
-            $"textLength={capture.Selection?.Text.Length ?? 0}, trace={capture.Trace}");
+    private async Task ProcessPendingSumatraMouseCapturesAsync()
+    {
+        try
+        {
+            while (_sumatraMouseCapturePending)
+            {
+                _sumatraMouseCapturePending = false;
+                int processId = _pendingSumatraProcessId;
+                IntPtr hitWindow = _pendingSumatraHitWindow;
+                Point mousePoint = _pendingSumatraMousePoint;
 
-        // Do not gate clipboard capture on IsDocument. Sumatra's accessibility
-        // provider can be absent from the fragment tree even when the PDF selection
-        // is copyable. ClipboardSelectionCapture checks the foreground PID and
-        // restores the previous clipboard if nothing else changed it.
-        var copiedSelection = await _clipboardSelectionCapture.TryCaptureAsync(
-            expectedProcessId: processId);
+                // Give Sumatra time to commit the final selection range after mouse-up.
+                await Task.Delay(180);
+                if (_busy || _settingsWindow is { IsVisible: true } ||
+                    !IsSumatraPdfProcess(processId))
+                {
+                    continue;
+                }
 
-        SelectionCaptureResult? selected = copiedSelection is not null
-            ? copiedSelection with { Bounds = capture.Selection?.Bounds }
-            : capture.Selection;
+                var capture = await _selectionCapture.TryCaptureFromWindowAsync(
+                    hitWindow, mousePoint, processId);
 
-        SelectionCaptureDiagnostics.Write(
-            $"mouse-up capture: document={capture.IsDocument}, " +
-            $"clipboardLength={copiedSelection?.Text.Length ?? 0}, " +
-            $"uiaLength={capture.Selection?.Text.Length ?? 0}, " +
-            $"chosenSource={selected?.Source ?? "none"}");
+                SelectionCaptureDiagnostics.Write(
+                    $"mouse-up UIA host traversal: document={capture.IsDocument}, " +
+                    $"textLength={capture.Selection?.Text.Length ?? 0}, trace={capture.Trace}");
 
-        if (selected is null || string.IsNullOrWhiteSpace(selected.Text))
-            return;
+                // Clipboard capture is independent from UIA Document discovery. Some
+                // Sumatra builds expose a copyable selection but no Document UIA node.
+                var copiedSelection = await _clipboardSelectionCapture.TryCaptureAsync(
+                    expectedProcessId: processId);
 
-        if (selected.Bounds is null)
-            selected = selected with { Bounds = new Rect(mousePoint.X, mousePoint.Y, 1, 1) };
+                SelectionCaptureResult? selected = copiedSelection is not null
+                    ? copiedSelection with { Bounds = capture.Selection?.Bounds }
+                    : capture.Selection;
 
-        OnTextSelectionChanged(selected);
+                SelectionCaptureDiagnostics.Write(
+                    $"mouse-up capture: document={capture.IsDocument}, " +
+                    $"clipboardLength={copiedSelection?.Text.Length ?? 0}, " +
+                    $"uiaLength={capture.Selection?.Text.Length ?? 0}, " +
+                    $"chosenSource={selected?.Source ?? "none"}");
+
+                if (selected is null || string.IsNullOrWhiteSpace(selected.Text))
+                    continue;
+
+                if (selected.Bounds is null)
+                    selected = selected with
+                    {
+                        Bounds = new Rect(mousePoint.X, mousePoint.Y, 1, 1)
+                    };
+
+                OnTextSelectionChanged(selected);
+            }
+        }
+        catch (Exception ex)
+        {
+            // This pipeline is initiated by a native mouse hook. An exception escaping
+            // an async-void event handler would be fatal to the WPF process, so record it
+            // here and keep the application alive for diagnosis.
+            SelectionCaptureDiagnostics.Write(
+                $"mouse-up pipeline error: {ex.GetType().FullName}: {ex.Message}{Environment.NewLine}{ex.StackTrace}");
+        }
+        finally
+        {
+            _sumatraMouseCaptureInProgress = false;
+            // The dispatcher serializes mouse-hook callbacks, but a new event may have
+            // arrived while the final await was completing. Restart rather than dropping it.
+            if (_sumatraMouseCapturePending)
+            {
+                _sumatraMouseCaptureInProgress = true;
+                _ = ProcessPendingSumatraMouseCapturesAsync();
+            }
+        }
     }
 
     private async void OnSumatraSelectionPollTick(object? sender, EventArgs e)
