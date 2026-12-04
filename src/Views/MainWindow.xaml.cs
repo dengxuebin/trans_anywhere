@@ -525,8 +525,8 @@ public partial class MainWindow : Window, IDisposable
         if (selection is null || string.IsNullOrWhiteSpace(selection.Text))
         {
             // Sumatra may emit transient empty UIA events even though its clipboard
-            // selection is still valid. Keep that snapshot until a real mouse-up with
-            // no selection or a foreground-app change invalidates it.
+            // selection is still valid. Keep that snapshot until a later selection
+            // capture or a foreground-app change invalidates it.
             if (_lastObservedSelection is { } observed &&
                 IsSumatraPdfProcess(observed.ProcessId) &&
                 GetForegroundProcessId() == observed.ProcessId)
@@ -552,9 +552,8 @@ public partial class MainWindow : Window, IDisposable
             return;
         }
 
-        // Do not interfere with ordinary selection workflows. The Alt key is an
-        // explicit reveal gesture: it can be held during selection or pressed just
-        // after selecting text.
+        // Do not interfere with ordinary selection workflows. A standalone Ctrl
+        // tap is the explicit reveal gesture; Ctrl combinations remain untouched.
         if (!IsControlGestureActive())
         {
             CloseSelectionActionPopup();
@@ -682,7 +681,7 @@ public partial class MainWindow : Window, IDisposable
         _lastSumatraMousePoint = mousePoint;
     }
 
-        private async void OnSumatraSelectionPollTick(object? sender, EventArgs e)
+    private async void OnSumatraSelectionPollTick(object? sender, EventArgs e)
     {
         if (_sumatraSelectionPollInProgress ||
             _busy ||
