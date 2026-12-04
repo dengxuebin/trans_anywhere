@@ -216,7 +216,7 @@ public sealed class UiAutomationSelectionCapture
                     continue;
 
                 bool isDocument = current.ControlType == ControlType.Document;
-                bool hasTextPattern = current.IsTextPatternAvailable;
+                bool hasTextPattern = HasTextPattern(element);
 
                 if (isDocument || hasTextPattern)
                 {
@@ -262,13 +262,25 @@ public sealed class UiAutomationSelectionCapture
         return (false, null);
     }
 
+    private static bool HasTextPattern(AutomationElement element)
+    {
+        try
+        {
+            return element.TryGetCurrentPattern(TextPattern.Pattern, out _);
+        }
+        catch (Exception ex) when (IsRecoverableAutomationException(ex))
+        {
+            return false;
+        }
+    }
+
     private static string DescribeElement(AutomationElement element)
     {
         try
         {
             var current = element.Current;
             return $"{current.ControlType?.ProgrammaticName},class={current.ClassName}," +
-                   $"hwnd=0x{current.NativeWindowHandle:X},textPattern={current.IsTextPatternAvailable}";
+                   $"hwnd=0x{current.NativeWindowHandle:X},textPattern={HasTextPattern(element)}";
         }
         catch (Exception ex) when (IsRecoverableAutomationException(ex))
         {
