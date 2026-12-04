@@ -124,6 +124,14 @@ public sealed class TextSelectionMonitor : IDisposable
             if (!token.IsCancellationRequested)
                 SelectionChanged?.Invoke(null);
         }
+        catch (Exception ex)
+        {
+            // Never let an unexpected provider / event-subscriber exception escape an
+            // unobserved background capture task and terminate the tray process.
+            SelectionCaptureDiagnostics.Write(
+                $"text-selection capture task failed: {ex.GetType().FullName}: {ex.Message}" +
+                $"{Environment.NewLine}{ex.StackTrace}");
+        }
         finally
         {
             lock (_sync)
