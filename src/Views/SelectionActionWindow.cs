@@ -30,12 +30,12 @@ public sealed class SelectionActionWindow : Window
         _anchor = selection.Bounds;
 
         Title = "WinLens selection actions";
-        Width = 390;
-        Height = 54;
-        MinWidth = 390;
-        MinHeight = 54;
-        MaxWidth = 390;
-        MaxHeight = 54;
+        Width = 190;
+        Height = 44;
+        MinWidth = 190;
+        MinHeight = 44;
+        MaxWidth = 190;
+        MaxHeight = 44;
         WindowStartupLocation = WindowStartupLocation.Manual;
         WindowStyle = WindowStyle.None;
         ResizeMode = ResizeMode.NoResize;
@@ -50,11 +50,11 @@ public sealed class SelectionActionWindow : Window
 
         var root = new Border
         {
-            CornerRadius = new CornerRadius(10),
+            CornerRadius = new CornerRadius(8),
             Background = new SolidColorBrush(Color.FromArgb(250, 30, 34, 43)),
-            BorderBrush = new SolidColorBrush(Color.FromArgb(255, 78, 86, 101)),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(255, 68, 79, 97)),
             BorderThickness = new Thickness(1),
-            Padding = new Thickness(7)
+            Padding = new Thickness(5)
         };
 
         var actions = new StackPanel
@@ -64,7 +64,7 @@ public sealed class SelectionActionWindow : Window
             VerticalAlignment = VerticalAlignment.Center
         };
 
-        var translate = MakeButton("Translate selection", 158);
+        var translate = MakeButton("paragraphs", 94, primary: true);
         translate.Click += (_, _) =>
         {
             var captured = Selection;
@@ -73,7 +73,7 @@ public sealed class SelectionActionWindow : Window
         };
         actions.Children.Add(translate);
 
-        var lookup = MakeButton("Look up selected word", 178);
+        var lookup = MakeButton("words", 66);
         lookup.Click += (_, _) =>
         {
             var captured = Selection;
@@ -204,18 +204,22 @@ public sealed class SelectionActionWindow : Window
             ? new Point(point.X, point.Y)
             : new Point(100, 100);
 
-    private static Button MakeButton(string text, double width) => new()
+    private static Button MakeButton(string text, double width, bool primary = false) => new()
     {
         Content = text,
         Width = width,
-        Height = 36,
+        Height = 30,
         Margin = new Thickness(3, 0, 3, 0),
-        Padding = new Thickness(7, 3, 7, 3),
-        FontSize = 11,
+        Padding = new Thickness(6, 2, 6, 2),
+        FontSize = 10,
         FontWeight = FontWeights.SemiBold,
         Foreground = Brushes.White,
-        Background = new SolidColorBrush(Color.FromRgb(55, 63, 77)),
-        BorderBrush = new SolidColorBrush(Color.FromRgb(82, 91, 108)),
+        Background = new SolidColorBrush(primary
+            ? Color.FromRgb(57, 104, 171)
+            : Color.FromRgb(55, 63, 77)),
+        BorderBrush = new SolidColorBrush(primary
+            ? Color.FromRgb(74, 124, 193)
+            : Color.FromRgb(82, 91, 108)),
         BorderThickness = new Thickness(1),
         Cursor = System.Windows.Input.Cursors.Hand,
         Focusable = false
