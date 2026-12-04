@@ -34,3 +34,8 @@ dotnet test tests/WinLens.Core.Tests/WinLens.Core.Tests.csproj -c Release
 ## GitHub Actions
 
 The `build` workflow runs unit tests and builds / publishes Windows x64 and ARM64 packages. Confirm all jobs pass and test the new shortcut in the target Windows applications before merging.
+
+
+### System tray stability
+
+- The app uses the Windows Forms `NotifyIcon` and native `ContextMenuStrip` for the notification-area icon and menu. The prior `Hardcodet.NotifyIcon.Wpf` dependency was removed because its DPI helper creates an extra WPF `HwndSource`, and its tray context menu creates a WPF `Popup`; both paths appeared in user crash logs during native window creation.
