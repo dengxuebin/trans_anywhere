@@ -148,7 +148,10 @@ public sealed class UiAutomationSelectionCapture
                             return (true, selected);
                     }
 
-                    current = GetControlParent(current);
+                    // Sumatra's PageProvider is a raw UIA fragment child of Document.
+                    // ControlViewWalker may skip custom fragment nodes; RawViewWalker
+                    // preserves the exact Page -> Document parent relationship.
+                    current = GetRawParent(current);
                 }
 
                 // Some fragment providers expose the document as a child of the
@@ -357,6 +360,18 @@ public sealed class UiAutomationSelectionCapture
         double.IsFinite(rect.Height) &&
         rect.Width > 0 &&
         rect.Height > 0;
+
+    private static AutomationElement? GetRawParent(AutomationElement element)
+    {
+        try
+        {
+            return TreeWalker.RawViewWalker.GetParent(element);
+        }
+        catch (Exception ex) when (IsRecoverableAutomationException(ex))
+        {
+            return null;
+        }
+    }
 
     private static AutomationElement? GetControlParent(AutomationElement element)
     {
