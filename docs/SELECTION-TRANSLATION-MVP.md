@@ -11,12 +11,14 @@ This branch adds the first native text-selection translation path to the WinLens
 - A new global shortcut: `Ctrl+Shift+Y`.
 - Translation through the existing configured translation backend.
 - A small always-on-top result window positioned near the selected text when UI Automation supplies geometry.
-- A compact floating action bar that appears after a standalone Ctrl tap:
-  - Select text, then tap and release Ctrl; holding Ctrl while selecting also works when released after the selection.
+- A compact floating action bar that appears after a standalone Ctrl gesture:
+  - Select text, then tap Ctrl; or press and hold Ctrl. A sustained press is recognized after about 220 ms.
+  - For browsers and other UIA providers, WinLens reuses a fresh UIA selection snapshot when available. Otherwise it tries clipboard copy, then UI Automation.
+  - For SumatraPDF, whose custom Document provider may not expose a usable text selection, a sustained Ctrl press sends only the **C** key while Ctrl remains physically held; this lets the clipboard fallback capture the selection before Ctrl is released.
   - **paragraphs** translates the captured selection.
   - **words** opens dictionary lookup for the captured selection.
   - The Ctrl hook observes the key without consuming it or registering Ctrl as a system-wide hotkey. Ctrl combinations such as Ctrl+C and Ctrl+Shift+Y are ignored.
-  - On Ctrl release, WinLens tries a clipboard copy first (then UI Automation) so browsers do not depend solely on UIA selection-change events.
+  - Releasing Ctrl after a long-press reveal does not immediately repeat the same capture.
 - A restyled dark tray menu with grouped actions and a reminder to tap Ctrl after selecting text.
 - Copy source, copy translation, pin/unpin, and close controls.
 - Existing full-screen and region OCR flows remain unchanged.
@@ -25,7 +27,7 @@ This branch adds the first native text-selection translation path to the WinLens
 
 - Clipboard fallback depends on the target application supporting `Ctrl+C` for its current selection. If neither UI Automation nor clipboard copying can retrieve text, use the existing region OCR shortcut (`Ctrl+Shift+R`).
 - Clipboard restoration is best-effort. If another app changes the clipboard after the copy operation, the newer clipboard contents are left untouched.
-- Ctrl+Shift+Y remains available as a direct keyboard fallback. The floating action bar requires a standalone Ctrl tap and does not appear for ordinary text selections.
+- Ctrl+Shift+Y remains available as a direct keyboard fallback. The floating action bar requires a standalone Ctrl gesture and does not appear for ordinary text selections.
 - If the low-level Ctrl observer cannot start, the direct Ctrl trigger is unavailable; Ctrl+Shift+Y and Ctrl+Shift+D remain available.
 - The popup placement and UI Automation behavior still need manual Windows tests in Word, Excel, PowerPoint, Obsidian, Typora, VS Code, SumatraPDF, Acrobat, Edge, Chrome and chat apps.
 
