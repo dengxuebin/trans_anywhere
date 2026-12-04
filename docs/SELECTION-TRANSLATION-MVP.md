@@ -11,12 +11,13 @@ This branch adds the first native text-selection translation path to the WinLens
 - A new global shortcut: `Ctrl+Shift+Y`.
 - Translation through the existing configured translation backend.
 - A small always-on-top result window positioned near the selected text when UI Automation supplies geometry.
-- A compact floating action bar that appears only after an Alt reveal gesture:
-  - Select text, then press Alt; or hold Alt while selecting text.
+- A compact floating action bar that appears after a standalone Ctrl tap:
+  - Select text, then tap and release Ctrl; holding Ctrl while selecting also works when released after the selection.
   - **paragraphs** translates the captured selection.
   - **words** opens dictionary lookup for the captured selection.
-  - The Alt hook observes the key without consuming it or registering Alt as a system-wide hotkey. Ctrl+Alt / AltGr is ignored.
-- A restyled dark tray menu with grouped actions and a reminder that Alt reveals selection actions.
+  - The Ctrl hook observes the key without consuming it or registering Ctrl as a system-wide hotkey. Ctrl combinations such as Ctrl+C and Ctrl+Shift+Y are ignored.
+  - On Ctrl release, WinLens tries a clipboard copy first (then UI Automation) so browsers do not depend solely on UIA selection-change events.
+- A restyled dark tray menu with grouped actions and a reminder to tap Ctrl after selecting text.
 - Copy source, copy translation, pin/unpin, and close controls.
 - Existing full-screen and region OCR flows remain unchanged.
 
@@ -24,8 +25,8 @@ This branch adds the first native text-selection translation path to the WinLens
 
 - Clipboard fallback depends on the target application supporting `Ctrl+C` for its current selection. If neither UI Automation nor clipboard copying can retrieve text, use the existing region OCR shortcut (`Ctrl+Shift+R`).
 - Clipboard restoration is best-effort. If another app changes the clipboard after the copy operation, the newer clipboard contents are left untouched.
-- Ctrl+Shift+Y remains available as a direct keyboard fallback. The floating action bar requires Alt and does not appear for ordinary text selections.
-- If the low-level Alt observer cannot start, holding Alt during selection can still reveal the bar; pressing Alt after selection requires the observer.
+- Ctrl+Shift+Y remains available as a direct keyboard fallback. The floating action bar requires a standalone Ctrl tap and does not appear for ordinary text selections.
+- If the low-level Ctrl observer cannot start, the direct Ctrl trigger is unavailable; Ctrl+Shift+Y and Ctrl+Shift+D remain available.
 - The popup placement and UI Automation behavior still need manual Windows tests in Word, Excel, PowerPoint, Obsidian, Typora, VS Code, SumatraPDF, Acrobat, Edge, Chrome and chat apps.
 
 ## Build
