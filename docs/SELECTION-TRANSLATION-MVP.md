@@ -11,6 +11,12 @@ This branch adds the first native text-selection translation path to the WinLens
 - A new global shortcut: `Ctrl+Shift+Y`.
 - Translation through the existing configured translation backend.
 - A small always-on-top result window positioned near the selected text when UI Automation supplies geometry.
+- A compact floating action bar that appears only after an Alt reveal gesture:
+  - Select text, then press Alt; or hold Alt while selecting text.
+  - **paragraphs** translates the captured selection.
+  - **words** opens dictionary lookup for the captured selection.
+  - The Alt hook observes the key without consuming it or registering Alt as a system-wide hotkey. Ctrl+Alt / AltGr is ignored.
+- A restyled dark tray menu with grouped actions and a reminder that Alt reveals selection actions.
 - Copy source, copy translation, pin/unpin, and close controls.
 - Existing full-screen and region OCR flows remain unchanged.
 
@@ -18,7 +24,8 @@ This branch adds the first native text-selection translation path to the WinLens
 
 - Clipboard fallback depends on the target application supporting `Ctrl+C` for its current selection. If neither UI Automation nor clipboard copying can retrieve text, use the existing region OCR shortcut (`Ctrl+Shift+R`).
 - Clipboard restoration is best-effort. If another app changes the clipboard after the copy operation, the newer clipboard contents are left untouched.
-- The new shortcut is currently fixed to Ctrl+Shift+Y. A settings control will make it configurable in a later pass.
+- Ctrl+Shift+Y remains available as a direct keyboard fallback. The floating action bar requires Alt and does not appear for ordinary text selections.
+- If the low-level Alt observer cannot start, holding Alt during selection can still reveal the bar; pressing Alt after selection requires the observer.
 - The popup placement and UI Automation behavior still need manual Windows tests in Word, Excel, PowerPoint, Obsidian, Typora, VS Code, SumatraPDF, Acrobat, Edge, Chrome and chat apps.
 
 ## Build
