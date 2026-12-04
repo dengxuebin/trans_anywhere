@@ -4,7 +4,6 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Media;
-using System.Windows.Media.Effects;
 using System.Windows.Threading;
 using WinLens.Native;
 using WinLens.Services.SelectionCapture;
@@ -40,8 +39,11 @@ public sealed class SelectionActionWindow : Window
         WindowStartupLocation = WindowStartupLocation.Manual;
         WindowStyle = WindowStyle.None;
         ResizeMode = ResizeMode.NoResize;
-        AllowsTransparency = true;
-        Background = Brushes.Transparent;
+        // Keep this as a normal opaque HWND. A layered WPF window can fail during
+        // HwndSource initialization on some DPI / graphics configurations, taking
+        // the entire tray process down exactly when a selection is published.
+        AllowsTransparency = false;
+        Background = new SolidColorBrush(Color.FromRgb(30, 34, 43));
         ShowInTaskbar = false;
         ShowActivated = false;
         Topmost = true;
@@ -52,14 +54,7 @@ public sealed class SelectionActionWindow : Window
             Background = new SolidColorBrush(Color.FromArgb(250, 30, 34, 43)),
             BorderBrush = new SolidColorBrush(Color.FromArgb(255, 78, 86, 101)),
             BorderThickness = new Thickness(1),
-            Padding = new Thickness(7),
-            Effect = new DropShadowEffect
-            {
-                BlurRadius = 16,
-                ShadowDepth = 3,
-                Direction = 270,
-                Opacity = 0.30
-            }
+            Padding = new Thickness(7)
         };
 
         var actions = new StackPanel
@@ -102,48 +97,96 @@ public sealed class SelectionActionWindow : Window
 
     public void ShowNearSelection()
     {
-        Show();
-        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(PositionNearSelection));
+        SelectionCaptureDiagnostics.Write(
+            $"action-popup: Show begin; pid={Selection.ProcessId}; source={Selection.Source}; " +
+            $"length={Selection.Text.Length}; hasBounds={_anchor is not null}");
+
+        try
+        {
+            Show();
+            SelectionCaptureDiagnostics.Write("action-popup: Show returned; scheduling position");
+            Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
+            {
+                try
+                {
+                    PositionNearSelection();
+                }
+                catch (Exception ex)
+                {
+                    SelectionCaptureDiagnostics.Write(
+                        $"action-popup position callback failed: {ex.GetType().FullName}: {ex.Message}" +
+                        $"{Environment.NewLine}{ex.StackTrace}");
+                }
+            }));
+        }
+        catch (Exception ex)
+        {
+            SelectionCaptureDiagnostics.Write(
+                $"action-popup Show failed: {ex.GetType().FullName}: {ex.Message}" +
+                $"{Environment.NewLine}{ex.StackTrace}");
+            throw;
+        }
     }
 
     private void PositionNearSelection()
     {
-        var hwnd = new WindowInteropHelper(this).Handle;
-        if (hwnd == IntPtr.Zero)
-            return;
-
-        Point fallback = MousePositionFallback();
-        int initialX = _anchor is Rect anchor
-            ? (int)Math.Round(anchor.Left)
-            : (int)Math.Round(fallback.X + 12);
-        int initialY = _anchor is Rect anchorY
-            ? (int)Math.Round(anchorY.Bottom + 8)
-            : (int)Math.Round(fallback.Y + 12);
-
-        // Move to the selection's monitor first, then clamp using physical-pixel bounds.
-        WindowPlacement.MoveTo(hwnd, initialX, initialY);
-        Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle, new Action(() =>
+        try
         {
-            var bounds = WindowPlacement.BoundsOf(hwnd);
-            var work = WindowPlacement.WorkAreaOf(hwnd);
-            if (bounds is not DRectangle current || work is not DRectangle area)
+            var hwnd = new WindowInteropHelper(this).Handle;
+            if (hwnd == IntPtr.Zero || !IsVisible)
                 return;
 
-            int x = initialX;
-            int y = initialY;
+            Point fallback = MousePositionFallback();
+            int initialX = _anchor is Rect anchor
+                ? (int)Math.Round(anchor.Left)
+                : (int)Math.Round(fallback.X + 12);
+            int initialY = _anchor is Rect anchorY
+                ? (int)Math.Round(anchorY.Bottom + 8)
+                : (int)Math.Round(fallback.Y + 12);
 
-            if (_anchor is Rect selected)
+            // Move to the selection's monitor first, then clamp using physical-pixel bounds.
+            WindowPlacement.MoveTo(hwnd, initialX, initialY);
+            Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle, new Action(() =>
             {
-                x = (int)Math.Round(selected.Left);
-                y = (int)Math.Round(selected.Bottom + 8);
-                if (y + current.Height > area.Bottom)
-                    y = (int)Math.Round(selected.Top - current.Height - 8);
-            }
+                try
+                {
+                    if (!IsVisible || hwnd == IntPtr.Zero)
+                        return;
 
-            x = Math.Clamp(x, area.Left, Math.Max(area.Left, area.Right - current.Width));
-            y = Math.Clamp(y, area.Top, Math.Max(area.Top, area.Bottom - current.Height));
-            WindowPlacement.MoveTo(hwnd, x, y);
-        }));
+                    var bounds = WindowPlacement.BoundsOf(hwnd);
+                    var work = WindowPlacement.WorkAreaOf(hwnd);
+                    if (bounds is not DRectangle current || work is not DRectangle area)
+                        return;
+
+                    int x = initialX;
+                    int y = initialY;
+
+                    if (_anchor is Rect selected)
+                    {
+                        x = (int)Math.Round(selected.Left);
+                        y = (int)Math.Round(selected.Bottom + 8);
+                        if (y + current.Height > area.Bottom)
+                            y = (int)Math.Round(selected.Top - current.Height - 8);
+                    }
+
+                    x = Math.Clamp(x, area.Left, Math.Max(area.Left, area.Right - current.Width));
+                    y = Math.Clamp(y, area.Top, Math.Max(area.Top, area.Bottom - current.Height));
+                    WindowPlacement.MoveTo(hwnd, x, y);
+                }
+                catch (Exception ex)
+                {
+                    SelectionCaptureDiagnostics.Write(
+                        $"action-popup clamp callback failed: {ex.GetType().FullName}: {ex.Message}" +
+                        $"{Environment.NewLine}{ex.StackTrace}");
+                }
+            }));
+        }
+        catch (Exception ex)
+        {
+            SelectionCaptureDiagnostics.Write(
+                $"action-popup positioning failed: {ex.GetType().FullName}: {ex.Message}" +
+                $"{Environment.NewLine}{ex.StackTrace}");
+        }
     }
 
     [StructLayout(LayoutKind.Sequential)]
