@@ -25,6 +25,12 @@ public partial class MainWindow : Window, IDisposable
     [DllImport("user32.dll")]
     private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
 
+    [DllImport("user32.dll")]
+    private static extern short GetAsyncKeyState(int virtualKey);
+
+    private const int VkMenu = 0x12;
+    private const int VkControl = 0x11;
+
     // Distinct ids: both hotkeys are registered against this window's HWND and WM_HOTKEY
     // is dispatched by id, so they must not collide.
     private const int FullScreenHotkeyId = 0xB001;
@@ -47,6 +53,9 @@ public partial class MainWindow : Window, IDisposable
     private DictionaryLookupWindow? _dictionaryPopup;
     private TextSelectionMonitor? _textSelectionMonitor;
     private LeftMouseReleaseMonitor? _leftMouseReleaseMonitor;
+    private AltKeyMonitor? _altKeyMonitor;
+    private SelectionCaptureResult? _lastObservedSelection;
+    private DateTime _lastAltPressedUtc = DateTime.MinValue;
     private SelectionActionWindow? _selectionActionPopup;
     private DispatcherTimer? _sumatraSelectionPollTimer;
     private bool _sumatraSelectionPollInProgress;
@@ -115,6 +124,19 @@ public partial class MainWindow : Window, IDisposable
                 "WinLens",
                 "The floating selection menu could not start: " + selectionMonitorError +
                 " You can still use Ctrl+Shift+Y and Ctrl+Shift+D.",
+                System.Windows.Forms.ToolTipIcon.Warning);
+        }
+
+        // Observe Alt without consuming the key or registering a global hotkey.
+        // This supports both selecting while holding Alt and pressing Alt afterwards.
+        _altKeyMonitor = new AltKeyMonitor(Dispatcher);
+        _altKeyMonitor.AltPressed += OnAltPressed;
+        if (!_altKeyMonitor.Start(out var altMonitorError))
+        {
+            ShowBalloonTip(
+                "WinLens",
+                "Pressing Alt after selecting text is unavailable: " + altMonitorError +
+                " You can still hold Alt while selecting text.",
                 System.Windows.Forms.ToolTipIcon.Warning);
         }
 
@@ -200,7 +222,31 @@ public partial class MainWindow : Window, IDisposable
             _trayContextMenu = new System.Windows.Forms.ContextMenuStrip
             {
                 ShowImageMargin = false,
-                ShowCheckMargin = false
+                ShowCheckMargin = false,
+                ShowItemToolTips = false,
+                BackColor = System.Drawing.Color.FromArgb(28, 32, 40),
+                ForeColor = System.Drawing.Color.FromArgb(232, 236, 243),
+                Font = new System.Drawing.Font("Segoe UI", 9.5F),
+                Padding = new System.Windows.Forms.Padding(7, 6, 7, 6),
+                Renderer = new System.Windows.Forms.ToolStripProfessionalRenderer(
+                    new TrayMenuColorTable())
+            };
+
+            var menuTitle = new System.Windows.Forms.ToolStripLabel("WINLENS")
+            {
+                Enabled = false,
+                Font = new System.Drawing.Font("Segoe UI", 8.5F, System.Drawing.FontStyle.Bold),
+                ForeColor = System.Drawing.Color.FromArgb(145, 160, 184),
+                Padding = new System.Windows.Forms.Padding(12, 7, 12, 2),
+                Margin = System.Windows.Forms.Padding.Empty
+            };
+            var menuHint = new System.Windows.Forms.ToolStripLabel("Select text, then press Alt")
+            {
+                Enabled = false,
+                Font = new System.Drawing.Font("Segoe UI", 8F),
+                ForeColor = System.Drawing.Color.FromArgb(145, 153, 167),
+                Padding = new System.Windows.Forms.Padding(12, 0, 12, 7),
+                Margin = System.Windows.Forms.Padding.Empty
             };
 
             _translateScreenTrayItem = new System.Windows.Forms.ToolStripMenuItem("Translate screen");
@@ -225,13 +271,30 @@ public partial class MainWindow : Window, IDisposable
             var exitItem = new System.Windows.Forms.ToolStripMenuItem("Exit");
             exitItem.Click += (_, _) => Application.Current.Shutdown();
 
-            _trayContextMenu.Items.AddRange(new System.Windows.Forms.ToolStripItem[]
+            foreach (var item in new[]
             {
                 _translateScreenTrayItem,
                 _translateRegionTrayItem,
                 _translateSelectionTrayItem,
                 _lookupSelectionTrayItem,
-                new System.Windows.Forms.ToolStripSeparator(),
+                settingsItem,
+                exitItem
+            })
+            {
+                StyleTrayMenuItem(item);
+            }
+
+            _trayContextMenu.Items.AddRange(new System.Windows.Forms.ToolStripItem[]
+            {
+                menuTitle,
+                menuHint,
+                CreateTraySeparator(),
+                _translateScreenTrayItem,
+                _translateRegionTrayItem,
+                CreateTraySeparator(),
+                _translateSelectionTrayItem,
+                _lookupSelectionTrayItem,
+                CreateTraySeparator(),
                 settingsItem,
                 exitItem
             });
@@ -259,6 +322,53 @@ public partial class MainWindow : Window, IDisposable
                 MessageBoxImage.Error);
             return false;
         }
+    }
+
+    private static void StyleTrayMenuItem(System.Windows.Forms.ToolStripMenuItem item)
+    {
+        item.Padding = new System.Windows.Forms.Padding(12, 7, 14, 7);
+        item.ForeColor = System.Drawing.Color.FromArgb(232, 236, 243);
+        item.AutoSize = true;
+    }
+
+    private static System.Windows.Forms.ToolStripSeparator CreateTraySeparator() => new()
+    {
+        Margin = new System.Windows.Forms.Padding(9, 5, 9, 5),
+        BackColor = System.Drawing.Color.FromArgb(28, 32, 40)
+    };
+
+    private sealed class TrayMenuColorTable : System.Windows.Forms.ProfessionalColorTable
+    {
+        public TrayMenuColorTable() => UseSystemColors = false;
+
+        public override System.Drawing.Color ToolStripDropDownBackground =>
+            System.Drawing.Color.FromArgb(28, 32, 40);
+        public override System.Drawing.Color MenuBorder =>
+            System.Drawing.Color.FromArgb(65, 74, 90);
+        public override System.Drawing.Color MenuItemBorder =>
+            System.Drawing.Color.FromArgb(55, 66, 84);
+        public override System.Drawing.Color MenuItemSelected =>
+            System.Drawing.Color.FromArgb(48, 59, 76);
+        public override System.Drawing.Color MenuItemSelectedGradientBegin =>
+            System.Drawing.Color.FromArgb(48, 59, 76);
+        public override System.Drawing.Color MenuItemSelectedGradientEnd =>
+            System.Drawing.Color.FromArgb(48, 59, 76);
+        public override System.Drawing.Color MenuItemPressedGradientBegin =>
+            System.Drawing.Color.FromArgb(58, 72, 94);
+        public override System.Drawing.Color MenuItemPressedGradientMiddle =>
+            System.Drawing.Color.FromArgb(58, 72, 94);
+        public override System.Drawing.Color MenuItemPressedGradientEnd =>
+            System.Drawing.Color.FromArgb(58, 72, 94);
+        public override System.Drawing.Color SeparatorDark =>
+            System.Drawing.Color.FromArgb(65, 74, 90);
+        public override System.Drawing.Color SeparatorLight =>
+            System.Drawing.Color.FromArgb(65, 74, 90);
+        public override System.Drawing.Color ImageMarginGradientBegin =>
+            System.Drawing.Color.FromArgb(28, 32, 40);
+        public override System.Drawing.Color ImageMarginGradientMiddle =>
+            System.Drawing.Color.FromArgb(28, 32, 40);
+        public override System.Drawing.Color ImageMarginGradientEnd =>
+            System.Drawing.Color.FromArgb(28, 32, 40);
     }
 
     private void ShowBalloonTip(
@@ -419,22 +529,30 @@ public partial class MainWindow : Window, IDisposable
             return;
         }
 
-        if (_busy || _settingsWindow is { IsVisible: true } ||
-            selection is null || string.IsNullOrWhiteSpace(selection.Text))
+        if (_busy || _settingsWindow is { IsVisible: true })
         {
-            // Sumatra's custom Document provider can emit a transient null result
-            // through the root event subscription. Its mouse-release fallback owns
-            // dismissal for that app, so do not close a valid menu prematurely.
-            if (_selectionActionPopup is not null &&
-                IsSumatraPdfProcess(_selectionActionPopup.Selection.ProcessId) &&
-                GetForegroundProcessId() == _selectionActionPopup.Selection.ProcessId)
+            CloseSelectionActionPopup();
+            return;
+        }
+
+        if (selection is null || string.IsNullOrWhiteSpace(selection.Text))
+        {
+            // Sumatra may emit transient empty UIA events even though its clipboard
+            // selection is still valid. Keep that snapshot until a real mouse-up with
+            // no selection or a foreground-app change invalidates it.
+            if (_lastObservedSelection is { } observed &&
+                IsSumatraPdfProcess(observed.ProcessId) &&
+                GetForegroundProcessId() == observed.ProcessId)
             {
                 return;
             }
 
+            _lastObservedSelection = null;
             CloseSelectionActionPopup();
             return;
         }
+
+        _lastObservedSelection = selection;
 
         if (_selectionActionPopup is { IsVisible: true } existing &&
             existing.Selection.ProcessId == selection.ProcessId &&
@@ -442,10 +560,17 @@ public partial class MainWindow : Window, IDisposable
             (existing.Selection.Bounds == selection.Bounds ||
              IsSumatraPdfProcess(selection.ProcessId)))
         {
-            // Sumatra's clipboard fallback has no text-range geometry. We anchor the
-            // first popup at the mouse point; later hook notifications for the same
-            // selection naturally have slightly different points. Reuse the visible
-            // action bar instead of rapidly closing/recreating WPF HWNDs.
+            // Sumatra's clipboard fallback has no text-range geometry. Reuse the
+            // visible action bar when repeated notifications describe the same text.
+            return;
+        }
+
+        // Do not interfere with ordinary selection workflows. The Alt key is an
+        // explicit reveal gesture: it can be held during selection or pressed just
+        // after selecting text.
+        if (!IsAltGestureActive())
+        {
+            CloseSelectionActionPopup();
             return;
         }
 
@@ -492,6 +617,48 @@ public partial class MainWindow : Window, IDisposable
             try { popup?.Close(); }
             catch { /* best-effort cleanup after a failed HWND creation */ }
         }
+    }
+
+    private void OnAltPressed()
+    {
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(new Action(OnAltPressed));
+            return;
+        }
+
+        if (_busy || _settingsWindow is { IsVisible: true } ||
+            (GetAsyncKeyState(VkControl) & 0x8000) != 0)
+        {
+            return;
+        }
+
+        _lastAltPressedUtc = DateTime.UtcNow;
+
+        if (_lastObservedSelection is not { } selection)
+            return;
+
+        if (GetForegroundProcessId() != selection.ProcessId)
+        {
+            _lastObservedSelection = null;
+            CloseSelectionActionPopup();
+            return;
+        }
+
+        OnTextSelectionChanged(selection);
+    }
+
+    private bool IsAltGestureActive()
+    {
+        // Ignore Ctrl+Alt combinations (including AltGr) to avoid colliding with
+        // language input and applications that use those combinations as shortcuts.
+        if ((GetAsyncKeyState(VkControl) & 0x8000) != 0)
+            return false;
+
+        bool altIsDown = (GetAsyncKeyState(VkMenu) & 0x8000) != 0;
+        bool altWasJustPressed =
+            DateTime.UtcNow - _lastAltPressedUtc <= TimeSpan.FromMilliseconds(1500);
+        return altIsDown || altWasJustPressed;
     }
 
     private void OnGlobalLeftButtonReleased(
@@ -572,6 +739,9 @@ public partial class MainWindow : Window, IDisposable
                     // means the user clicked away from the selected text. The periodic
                     // UIA poll cannot do this dismissal because this Sumatra build does
                     // not expose a Document/TextPattern selection.
+                    if (_lastObservedSelection?.ProcessId == processId)
+                        _lastObservedSelection = null;
+
                     if (_selectionActionPopup is { } currentPopup &&
                         currentPopup.Selection.ProcessId == processId &&
                         string.Equals(currentPopup.Selection.Source, "clipboard-copy-selection",
@@ -622,6 +792,17 @@ public partial class MainWindow : Window, IDisposable
         }
 
         int processId = GetForegroundProcessId();
+
+        // A selection snapshot is only valid while its source application remains
+        // foreground. This also dismisses an action bar after Alt+Tab.
+        if (_lastObservedSelection is { } observedSelection &&
+            processId != observedSelection.ProcessId)
+        {
+            _lastObservedSelection = null;
+            if (_selectionActionPopup?.Selection.ProcessId == observedSelection.ProcessId)
+                CloseSelectionActionPopup();
+        }
+
         if (processId != _lastObservedForegroundProcessId)
         {
             _lastObservedForegroundProcessId = processId;
@@ -1226,6 +1407,9 @@ public partial class MainWindow : Window, IDisposable
         _textSelectionMonitor = null;
         _leftMouseReleaseMonitor?.Dispose();
         _leftMouseReleaseMonitor = null;
+        _altKeyMonitor?.Dispose();
+        _altKeyMonitor = null;
+        _lastObservedSelection = null;
         CloseSelectionActionPopup();
         _hotkey?.Dispose();
         _regionHotkey?.Dispose();
