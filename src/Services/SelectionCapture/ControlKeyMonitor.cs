@@ -78,12 +78,13 @@ public sealed class ControlKeyMonitor : IDisposable
                 if ((data.Flags & LlkhfInjected) == 0)
                 {
                     int message = unchecked((int)wParam.ToInt64());
+                    int virtualKey = unchecked((int)data.VirtualKey);
                     bool isDown = message is WmKeyDown or WmSysKeyDown;
                     bool isUp = message is WmKeyUp or WmSysKeyUp;
 
-                    if (IsControlKey(data.VirtualKey))
+                    if (IsControlKey(virtualKey))
                     {
-                        HandleControlKey(data.VirtualKey, isDown, isUp);
+                        HandleControlKey(virtualKey, isDown, isUp);
                     }
                     else if (isDown && IsControlDown)
                     {
