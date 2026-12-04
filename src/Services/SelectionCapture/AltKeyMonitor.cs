@@ -61,32 +61,39 @@ public sealed class AltKeyMonitor : IDisposable
 
     private IntPtr OnKeyboardHook(int code, IntPtr wParam, IntPtr lParam)
     {
-        if (code >= 0)
+        try
         {
-            int message = unchecked((int)wParam.ToInt64());
-            int virtualKey = Marshal.ReadInt32(lParam);
-
-            if (IsAltKey(virtualKey))
+            if (code >= 0)
             {
-                if (message == WmKeyUp || message == WmSysKeyUp)
+                int message = unchecked((int)wParam.ToInt64());
+                int virtualKey = Marshal.ReadInt32(lParam);
+
+                if (IsAltKey(virtualKey))
                 {
-                    Interlocked.Exchange(ref _altIsDown, 0);
-                }
-                else if ((message == WmKeyDown || message == WmSysKeyDown) &&
-                         Interlocked.Exchange(ref _altIsDown, 1) == 0)
-                {
-                    // AltGr is commonly reported as Ctrl+Right-Alt. Do not treat it
-                    // as the WinLens reveal gesture or interfere with text entry.
-                    if ((GetAsyncKeyState(VkControl) & 0x8000) == 0)
+                    if (message == WmKeyUp || message == WmSysKeyUp)
                     {
-                        _dispatcher.BeginInvoke(new Action(() =>
+                        Interlocked.Exchange(ref _altIsDown, 0);
+                    }
+                    else if ((message == WmKeyDown || message == WmSysKeyDown) &&
+                             Interlocked.Exchange(ref _altIsDown, 1) == 0)
+                    {
+                        // AltGr is commonly reported as Ctrl+Right-Alt. Do not treat it
+                        // as the WinLens reveal gesture or interfere with text entry.
+                        if ((GetAsyncKeyState(VkControl) & 0x8000) == 0)
                         {
-                            if (!_disposed)
-                                AltPressed?.Invoke();
-                        }), DispatcherPriority.Background);
+                            _dispatcher.BeginInvoke(new Action(() =>
+                            {
+                                if (!_disposed)
+                                    AltPressed?.Invoke();
+                            }), DispatcherPriority.Background);
+                        }
                     }
                 }
             }
+        }
+        catch
+        {
+            // A low-level keyboard hook must never throw into the Windows input chain.
         }
 
         return CallNextHookEx(_hook, code, wParam, lParam);
