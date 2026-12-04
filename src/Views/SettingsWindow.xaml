@@ -314,6 +314,65 @@
                             </StackPanel>
                         </Border>
 
+                        <!-- English dictionary providers -->
+                        <Border Style="{StaticResource Card}">
+                            <StackPanel>
+                                <TextBlock Text="English dictionaries" Style="{StaticResource RowLabel}"
+                                           Margin="0,2,0,8"/>
+                                <Grid Style="{StaticResource Row}">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="Merriam-Webster API key" Style="{StaticResource RowLabel}"/>
+                                    <Grid Grid.Column="1" Width="208">
+                                        <PasswordBox x:Name="MerriamWebsterKeyBox"
+                                                     Style="{StaticResource ModernPasswordBox}"
+                                                     LostKeyboardFocus="OnMerriamWebsterKeyCommitted"
+                                                     PasswordChanged="OnMerriamWebsterKeyChanged"
+                                                     AutomationProperties.Name="Merriam-Webster Collegiate Dictionary API key"/>
+                                        <TextBlock x:Name="MerriamWebsterKeyHint" Text="Paste your API key"
+                                                   Margin="12,0,0,0"
+                                                   Foreground="{DynamicResource TextFaintBrush}"
+                                                   VerticalAlignment="Center" IsHitTestVisible="False"/>
+                                    </Grid>
+                                </Grid>
+                                <Grid Style="{StaticResource Row}">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="Collegiate Thesaurus API key" Style="{StaticResource RowLabel}"/>
+                                    <Grid Grid.Column="1" Width="208">
+                                        <PasswordBox x:Name="MerriamWebsterThesaurusKeyBox"
+                                                     Style="{StaticResource ModernPasswordBox}"
+                                                     LostKeyboardFocus="OnMerriamWebsterThesaurusKeyCommitted"
+                                                     PasswordChanged="OnMerriamWebsterThesaurusKeyChanged"
+                                                     AutomationProperties.Name="Merriam-Webster Collegiate Thesaurus API key"/>
+                                        <TextBlock x:Name="MerriamWebsterThesaurusKeyHint" Text="Paste your Thesaurus API key"
+                                                   Margin="12,0,0,0"
+                                                   Foreground="{DynamicResource TextFaintBrush}"
+                                                   VerticalAlignment="Center" IsHitTestVisible="False"/>
+                                    </Grid>
+                                </Grid>
+                                <Grid Style="{StaticResource Row}">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="API registration" Style="{StaticResource RowLabel}"/>
+                                    <Button Grid.Column="1" Style="{StaticResource SecondaryButton}"
+                                            Content="Get API key" Click="OnGetMerriamWebsterKey"/>
+                                </Grid>
+                                <TextBlock Text="Request two references when registering: Collegiate Dictionary and Collegiate Thesaurus. Each API key is stored separately and encrypted for this Windows user. Personal, non-commercial use is limited to 1,000 requests per day per reference; Merriam-Webster's logo is shown in lookup results."
+                                           FontSize="11" Foreground="{DynamicResource TextSubtleBrush}"
+                                           TextWrapping="Wrap" Margin="0,4,0,2"/>
+                                <TextBlock Text="Longman opens the official LDOCE online entry. In-app dictionary content requires a Pearson-authorized data feed."
+                                           FontSize="11" Foreground="{DynamicResource TextSubtleBrush}"
+                                           TextWrapping="Wrap" Margin="0,4,0,2"/>
+                            </StackPanel>
+                        </Border>
+
                         <!-- Shortcuts: the whole monitor under the cursor, or a dragged region -->
                         <Border Style="{StaticResource Card}">
                             <StackPanel>

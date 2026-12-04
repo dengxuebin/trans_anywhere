@@ -54,6 +54,12 @@ public sealed class UserSettings
     /// <summary>API key encrypted for the current Windows user (DPAPI), base64.</summary>
     public string? LlmKeyProtected { get; set; }
 
+    /// <summary>Merriam-Webster Collegiate Dictionary API key encrypted for the current Windows user (DPAPI), base64.</summary>
+    public string? MerriamWebsterKeyProtected { get; set; }
+
+    /// <summary>Merriam-Webster Collegiate Thesaurus API key encrypted for the current Windows user (DPAPI), base64.</summary>
+    public string? MerriamWebsterThesaurusKeyProtected { get; set; }
+
     /// <summary>Use Google for lines the chosen server couldn't translate. Off keeps text on the user's server.</summary>
     public bool EngineFallbackToGoogle { get; set; }
 
