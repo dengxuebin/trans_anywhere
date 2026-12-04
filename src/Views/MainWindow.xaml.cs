@@ -103,7 +103,8 @@ public partial class MainWindow : Window, IDisposable
         // so also sample the selection after mouse releases inside SumatraPDF.
         _leftMouseReleaseMonitor = new LeftMouseReleaseMonitor(Dispatcher);
         _leftMouseReleaseMonitor.LeftButtonReleased += OnGlobalLeftButtonReleased;
-        if (!_leftMouseReleaseMonitor.Start(out var mouseMonitorError))
+        bool mouseHookStarted = _leftMouseReleaseMonitor.Start(out var mouseMonitorError);
+        if (!mouseHookStarted)
         {
             Tray.ShowBalloonTip(
                 "WinLens",
@@ -123,7 +124,8 @@ public partial class MainWindow : Window, IDisposable
         _sumatraSelectionPollTimer.Tick += OnSumatraSelectionPollTick;
         _sumatraSelectionPollTimer.Start();
         SelectionCaptureDiagnostics.Write(
-            $"startup: Sumatra selection poller started; mouseHook={_leftMouseReleaseMonitor is not null}");
+            $"startup: Sumatra selection poller started; mouseHookStarted={mouseHookStarted}; " +
+            $"hookError={mouseMonitorError ?? "none"}");
 
         if (!fullOk || !regionOk)
         {
