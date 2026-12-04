@@ -391,6 +391,10 @@ public partial class MainWindow : Window, IDisposable
             $"mouse-up: pid={processId}, hwnd=0x{hitWindow.ToInt64():X}, " +
             $"point=({mousePoint.X:0},{mousePoint.Y:0})");
 
+        // Let Sumatra finish updating its selection range before querying either
+        // provider. The native UIA tree is useful for geometry, but clipboard copy
+        // must remain an independent fallback: if the custom Document fragment is
+        // not surfaced to UIA, that must not suppress a valid Ctrl+C selection.
         await Task.Delay(180);
         if (_busy || _settingsWindow is { IsVisible: true })
             return;
@@ -402,9 +406,10 @@ public partial class MainWindow : Window, IDisposable
             $"mouse-up UIA host traversal: document={capture.IsDocument}, " +
             $"textLength={capture.Selection?.Text.Length ?? 0}, trace={capture.Trace}");
 
-        if (!capture.IsDocument)
-            return;
-
+        // Do not gate clipboard capture on IsDocument. Sumatra's accessibility
+        // provider can be absent from the fragment tree even when the PDF selection
+        // is copyable. ClipboardSelectionCapture checks the foreground PID and
+        // restores the previous clipboard if nothing else changed it.
         var copiedSelection = await _clipboardSelectionCapture.TryCaptureAsync(
             expectedProcessId: processId);
 
@@ -413,7 +418,8 @@ public partial class MainWindow : Window, IDisposable
             : capture.Selection;
 
         SelectionCaptureDiagnostics.Write(
-            $"mouse-up capture: clipboardLength={copiedSelection?.Text.Length ?? 0}, " +
+            $"mouse-up capture: document={capture.IsDocument}, " +
+            $"clipboardLength={copiedSelection?.Text.Length ?? 0}, " +
             $"uiaLength={capture.Selection?.Text.Length ?? 0}, " +
             $"chosenSource={selected?.Source ?? "none"}");
 
