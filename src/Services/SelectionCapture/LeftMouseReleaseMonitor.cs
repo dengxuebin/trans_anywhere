@@ -22,7 +22,7 @@ public sealed class LeftMouseReleaseMonitor : IDisposable
     private IntPtr _hook;
     private bool _disposed;
 
-    public event Action<int, Point>? LeftButtonReleased;
+    public event Action<int, IntPtr, Point>? LeftButtonReleased;
 
     public LeftMouseReleaseMonitor(Dispatcher dispatcher)
     {
@@ -76,7 +76,7 @@ public sealed class LeftMouseReleaseMonitor : IDisposable
                         _dispatcher.BeginInvoke(new Action(() =>
                         {
                             if (!_disposed)
-                                LeftButtonReleased?.Invoke(pid, point);
+                                LeftButtonReleased?.Invoke(pid, window, point);
                         }), DispatcherPriority.Background);
                     }
                 }
