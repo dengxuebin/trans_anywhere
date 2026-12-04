@@ -25,12 +25,6 @@ public partial class MainWindow : Window, IDisposable
     [DllImport("user32.dll")]
     private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
 
-    [DllImport("user32.dll")]
-    private static extern short GetAsyncKeyState(int virtualKey);
-
-    private const int VkMenu = 0x12;
-    private const int VkControl = 0x11;
-
     // Distinct ids: both hotkeys are registered against this window's HWND and WM_HOTKEY
     // is dispatched by id, so they must not collide.
     private const int FullScreenHotkeyId = 0xB001;
@@ -53,9 +47,9 @@ public partial class MainWindow : Window, IDisposable
     private DictionaryLookupWindow? _dictionaryPopup;
     private TextSelectionMonitor? _textSelectionMonitor;
     private LeftMouseReleaseMonitor? _leftMouseReleaseMonitor;
-    private AltKeyMonitor? _altKeyMonitor;
+    private ControlKeyMonitor? _controlKeyMonitor;
     private SelectionCaptureResult? _lastObservedSelection;
-    private DateTime _lastAltPressedUtc = DateTime.MinValue;
+    private DateTime _lastControlTappedUtc = DateTime.MinValue;
     private SelectionActionWindow? _selectionActionPopup;
     private DispatcherTimer? _sumatraSelectionPollTimer;
     private bool _sumatraSelectionPollInProgress;
@@ -127,16 +121,16 @@ public partial class MainWindow : Window, IDisposable
                 System.Windows.Forms.ToolTipIcon.Warning);
         }
 
-        // Observe Alt without consuming the key or registering a global hotkey.
-        // This supports both selecting while holding Alt and pressing Alt afterwards.
-        _altKeyMonitor = new AltKeyMonitor(Dispatcher);
-        _altKeyMonitor.AltPressed += OnAltPressed;
-        if (!_altKeyMonitor.Start(out var altMonitorError))
+        // Observe a standalone Ctrl tap. Ctrl combinations remain untouched;
+        // selection actions are captured after Ctrl is released.
+        _controlKeyMonitor = new ControlKeyMonitor(Dispatcher);
+        _controlKeyMonitor.ControlTapped += OnControlTapped;
+        if (!_controlKeyMonitor.Start(out var controlMonitorError))
         {
             ShowBalloonTip(
                 "WinLens",
-                "Pressing Alt after selecting text is unavailable: " + altMonitorError +
-                " You can still hold Alt while selecting text.",
+                "The Ctrl selection trigger could not start: " + controlMonitorError +
+                " You can still use Ctrl+Shift+Y and Ctrl+Shift+D.",
                 System.Windows.Forms.ToolTipIcon.Warning);
         }
 
@@ -240,7 +234,7 @@ public partial class MainWindow : Window, IDisposable
                 Padding = new System.Windows.Forms.Padding(12, 7, 12, 2),
                 Margin = System.Windows.Forms.Padding.Empty
             };
-            var menuHint = new System.Windows.Forms.ToolStripLabel("Select text, then press Alt")
+            var menuHint = new System.Windows.Forms.ToolStripLabel("Select text, then tap Ctrl")
             {
                 Enabled = false,
                 Font = new System.Drawing.Font("Segoe UI", 8F),
@@ -568,7 +562,7 @@ public partial class MainWindow : Window, IDisposable
         // Do not interfere with ordinary selection workflows. The Alt key is an
         // explicit reveal gesture: it can be held during selection or pressed just
         // after selecting text.
-        if (!IsAltGestureActive())
+        if (!IsControlGestureActive())
         {
             CloseSelectionActionPopup();
             return;
@@ -619,52 +613,79 @@ public partial class MainWindow : Window, IDisposable
         }
     }
 
-    private void OnAltPressed()
+    private void OnControlTapped()
     {
         if (!Dispatcher.CheckAccess())
         {
-            Dispatcher.BeginInvoke(new Action(OnAltPressed));
+            Dispatcher.BeginInvoke(new Action(OnControlTapped));
             return;
         }
 
-        if (_busy || _settingsWindow is { IsVisible: true } ||
-            (GetAsyncKeyState(VkControl) & 0x8000) != 0)
-        {
-            return;
-        }
-
-        _lastAltPressedUtc = DateTime.UtcNow;
-
-        if (_lastObservedSelection is not { } selection)
+        if (_busy || _settingsWindow is { IsVisible: true })
             return;
 
-        if (GetForegroundProcessId() != selection.ProcessId)
-        {
-            _lastObservedSelection = null;
-            CloseSelectionActionPopup();
-            return;
-        }
-
-        OnTextSelectionChanged(selection);
+        _lastControlTappedUtc = DateTime.UtcNow;
+        _ = CaptureSelectionAfterControlTapAsync();
     }
 
-    private bool IsAltGestureActive()
+    private async Task CaptureSelectionAfterControlTapAsync()
     {
-        // Ignore Ctrl+Alt combinations (including AltGr) to avoid colliding with
-        // language input and applications that use those combinations as shortcuts.
-        if ((GetAsyncKeyState(VkControl) & 0x8000) != 0)
-            return false;
+        int processId = GetForegroundProcessId();
+        if (processId == 0 || processId == Environment.ProcessId)
+            return;
 
-        bool altIsDown = (GetAsyncKeyState(VkMenu) & 0x8000) != 0;
-        bool altWasJustPressed =
-            DateTime.UtcNow - _lastAltPressedUtc <= TimeSpan.FromMilliseconds(1500);
-        return altIsDown || altWasJustPressed;
+        try
+        {
+            // Ctrl is already released. Try the clipboard first because this path
+            // works in browsers whose UIA providers do not raise selection events.
+            await Task.Delay(45);
+            var selected = await _clipboardSelectionCapture.TryCaptureAsync(
+                expectedProcessId: processId);
+
+            // Keep UI Automation as a non-copying fallback for protected controls.
+            selected ??= await _selectionCapture.TryCaptureAsync();
+
+            if (selected is null &&
+                _lastObservedSelection is { } cached &&
+                cached.ProcessId == processId)
+            {
+                selected = cached;
+            }
+
+            if (selected is null ||
+                string.IsNullOrWhiteSpace(selected.Text) ||
+                selected.ProcessId != processId ||
+                GetForegroundProcessId() != processId)
+            {
+                return;
+            }
+
+            _lastObservedSelection = selected;
+            // Refresh the gesture window after asynchronous capture so a slower
+            // browser clipboard provider cannot cause the reveal condition to expire.
+            _lastControlTappedUtc = DateTime.UtcNow;
+            OnTextSelectionChanged(selected);
+        }
+        catch (Exception ex)
+        {
+            SelectionCaptureDiagnostics.Write(
+                $"Ctrl selection capture failed: {ex.GetType().FullName}: {ex.Message}");
+        }
+    }
+
+    private bool IsControlGestureActive()
+    {
+        bool controlIsDown = _controlKeyMonitor?.IsControlDown == true;
+        bool controlWasJustTapped =
+            DateTime.UtcNow - _lastControlTappedUtc <= TimeSpan.FromSeconds(3);
+        return controlIsDown || controlWasJustTapped;
     }
 
     private void OnGlobalLeftButtonReleased(
         int processId, IntPtr hitWindow, Point mousePoint)
     {
         if (!IsSumatraPdfProcess(processId) ||
+            !IsControlGestureActive() ||
             _busy ||
             _settingsWindow is { IsVisible: true })
         {
@@ -1407,8 +1428,8 @@ public partial class MainWindow : Window, IDisposable
         _textSelectionMonitor = null;
         _leftMouseReleaseMonitor?.Dispose();
         _leftMouseReleaseMonitor = null;
-        _altKeyMonitor?.Dispose();
-        _altKeyMonitor = null;
+        _controlKeyMonitor?.Dispose();
+        _controlKeyMonitor = null;
         _lastObservedSelection = null;
         CloseSelectionActionPopup();
         _hotkey?.Dispose();
