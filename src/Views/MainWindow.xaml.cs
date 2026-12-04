@@ -74,6 +74,13 @@ public partial class MainWindow : Window, IDisposable
     private bool _regionHotkeyLive;
     private SettingsWindow? _settingsWindow;
     private OverlayWindow? _overlay;
+    private System.Windows.Forms.NotifyIcon? _trayIcon;
+    private System.Windows.Forms.ContextMenuStrip? _trayContextMenu;
+    private System.Drawing.Icon? _trayIconImage;
+    private System.Windows.Forms.ToolStripMenuItem? _translateScreenTrayItem;
+    private System.Windows.Forms.ToolStripMenuItem? _translateRegionTrayItem;
+    private System.Windows.Forms.ToolStripMenuItem? _translateSelectionTrayItem;
+    private System.Windows.Forms.ToolStripMenuItem? _lookupSelectionTrayItem;
 
     private bool _busy;
     // Set while a new capture closes the previous overlay (see RunTranslateAsync).
@@ -91,7 +98,11 @@ public partial class MainWindow : Window, IDisposable
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
-        SetTrayIcon();
+        if (!SetTrayIcon())
+        {
+            Application.Current.Shutdown();
+            return;
+        }
 
         var (fullOk, regionOk) = RegisterHotkeys();
 
@@ -101,11 +112,11 @@ public partial class MainWindow : Window, IDisposable
         _textSelectionMonitor.SelectionChanged += OnTextSelectionChanged;
         if (!_textSelectionMonitor.Start(out var selectionMonitorError))
         {
-            Tray.ShowBalloonTip(
+            ShowBalloonTip(
                 "WinLens",
                 "The floating selection menu could not start: " + selectionMonitorError +
                 " You can still use Ctrl+Shift+Y and Ctrl+Shift+D.",
-                BalloonIcon.Warning);
+                System.Windows.Forms.ToolTipIcon.Warning);
         }
 
         // SumatraPDF exposes selection through a custom UIA Document fragment. Its
@@ -116,11 +127,11 @@ public partial class MainWindow : Window, IDisposable
         bool mouseHookStarted = _leftMouseReleaseMonitor.Start(out var mouseMonitorError);
         if (!mouseHookStarted)
         {
-            Tray.ShowBalloonTip(
+            ShowBalloonTip(
                 "WinLens",
                 "PDF selection auto-actions are unavailable: " + mouseMonitorError +
                 " You can still use Ctrl+Shift+Y and Ctrl+Shift+D.",
-                BalloonIcon.Warning);
+                System.Windows.Forms.ToolTipIcon.Warning);
         }
 
         // Poll while SumatraPDF is the foreground application. This is a fallback
@@ -145,26 +156,26 @@ public partial class MainWindow : Window, IDisposable
             var dead = !fullOk && !regionOk ? "shortcuts are"
                      : !fullOk ? "translate shortcut is"
                      : "region shortcut is";
-            Tray.ShowBalloonTip("WinLens",
+            ShowBalloonTip("WinLens",
                 $"The {dead} already in use by another app. Change it in WinLens settings, "
-                + "or use this tray menu.", BalloonIcon.Warning);
+                + "or use this tray menu.", System.Windows.Forms.ToolTipIcon.Warning);
         }
 
         if (!_selectionHotkeyLive)
-            Tray.ShowBalloonTip("WinLens",
+            ShowBalloonTip("WinLens",
                 "Ctrl+Shift+Y could not be registered: " + _selectionHotkeyRegistrationError +
                 " Use the tray menu or close other WinLens instances.",
-                BalloonIcon.Warning);
+                System.Windows.Forms.ToolTipIcon.Warning);
 
         if (!_dictionaryHotkeyLive)
-            Tray.ShowBalloonTip("WinLens",
+            ShowBalloonTip("WinLens",
                 "Ctrl+Shift+D could not be registered: " + _dictionaryHotkeyRegistrationError +
                 " Use the tray menu or close other WinLens instances.",
-                BalloonIcon.Warning);
+                System.Windows.Forms.ToolTipIcon.Warning);
 
         if (_settings.HotkeysWereReset)
-            Tray.ShowBalloonTip("WinLens",
-                "A saved shortcut wasn't valid and was reset to its default.", BalloonIcon.Info);
+            ShowBalloonTip("WinLens",
+                "A saved shortcut wasn't valid and was reset to its default.", System.Windows.Forms.ToolTipIcon.Info);
 
         // If the app moved since "launch at startup" was enabled, the Run entry points
         // at a dead path; refresh it to the current executable.
@@ -175,19 +186,95 @@ public partial class MainWindow : Window, IDisposable
             OpenSettings();
     }
 
-    private void SetTrayIcon()
+    private bool SetTrayIcon()
     {
         try
         {
-            var info = Application.GetResourceStream(
+            var resource = Application.GetResourceStream(
                 new Uri("pack://application:,,,/assets/winlens.ico"));
-            if (info != null)
+            if (resource is null)
+                throw new InvalidOperationException("The embedded tray icon resource is missing.");
+
+            using (var stream = resource.Stream)
+                _trayIconImage = new System.Drawing.Icon(stream);
+
+            _trayContextMenu = new System.Windows.Forms.ContextMenuStrip
             {
-                using var stream = info.Stream; // Icon copies what it needs
-                Tray.Icon = new System.Drawing.Icon(stream);
-            }
+                ShowImageMargin = false,
+                ShowCheckMargin = false
+            };
+
+            _translateScreenTrayItem = new System.Windows.Forms.ToolStripMenuItem("Translate screen");
+            _translateScreenTrayItem.Click += async (_, _) =>
+                await RunTranslateAsync(regionSelect: false);
+
+            _translateRegionTrayItem = new System.Windows.Forms.ToolStripMenuItem("Translate region");
+            _translateRegionTrayItem.Click += async (_, _) =>
+                await RunTranslateAsync(regionSelect: true);
+
+            _translateSelectionTrayItem = new System.Windows.Forms.ToolStripMenuItem("Translate selection");
+            _translateSelectionTrayItem.Click += async (_, _) =>
+                await RunTranslateSelectionAsync();
+
+            _lookupSelectionTrayItem = new System.Windows.Forms.ToolStripMenuItem("Look up selected word");
+            _lookupSelectionTrayItem.Click += async (_, _) =>
+                await RunDictionaryLookupAsync();
+
+            var settingsItem = new System.Windows.Forms.ToolStripMenuItem("Settings");
+            settingsItem.Click += (_, _) => OpenSettings();
+
+            var exitItem = new System.Windows.Forms.ToolStripMenuItem("Exit");
+            exitItem.Click += (_, _) => Application.Current.Shutdown();
+
+            _trayContextMenu.Items.AddRange(new System.Windows.Forms.ToolStripItem[]
+            {
+                _translateScreenTrayItem,
+                _translateRegionTrayItem,
+                _translateSelectionTrayItem,
+                _lookupSelectionTrayItem,
+                new System.Windows.Forms.ToolStripSeparator(),
+                settingsItem,
+                exitItem
+            });
+            _trayContextMenu.Opening += (_, _) => UpdateTrayMenuHints();
+
+            _trayIcon = new System.Windows.Forms.NotifyIcon
+            {
+                Icon = _trayIconImage,
+                Text = "WinLens — screen translator",
+                ContextMenuStrip = _trayContextMenu,
+                Visible = true
+            };
+            _trayIcon.MouseDoubleClick += OnTrayDoubleClick;
+            return true;
         }
-        catch { /* fall back to no icon */ }
+        catch (Exception ex)
+        {
+            SelectionCaptureDiagnostics.Write(
+                $"tray initialization failed: {ex.GetType().FullName}: {ex.Message}{Environment.NewLine}{ex.StackTrace}");
+            MessageBox.Show(
+                "WinLens could not initialize its system tray icon. The application will close.\n\n" +
+                ex.Message,
+                "WinLens — startup error",
+                MessageBoxButton.OK,
+                MessageBoxImage.Error);
+            return false;
+        }
+    }
+
+    private void ShowBalloonTip(
+        string title, string message, System.Windows.Forms.ToolTipIcon icon)
+    {
+        try
+        {
+            if (_trayIcon is { Visible: true } tray)
+                tray.ShowBalloonTip(5_000, title, message, icon);
+        }
+        catch (Exception ex)
+        {
+            SelectionCaptureDiagnostics.Write(
+                $"tray balloon failed: {ex.GetType().Name}: {ex.Message}");
+        }
     }
 
     // ---------------- Hotkeys ----------------
@@ -628,24 +715,30 @@ public partial class MainWindow : Window, IDisposable
 
     public void TranslateNow() => _ = RunTranslateAsync(regionSelect: false);
 
-    private void OnTrayDoubleClick(object sender, RoutedEventArgs e) => OpenSettings();
-
-    private void OnOpenSettings(object sender, RoutedEventArgs e) => OpenSettings();
+    private void OnTrayDoubleClick(object? sender, System.Windows.Forms.MouseEventArgs e)
+    {
+        if (e.Button == System.Windows.Forms.MouseButtons.Left)
+            OpenSettings();
+    }
 
     /// <summary>
-    /// Shows each action's shortcut next to it, read when the menu opens so it is never
-    /// stale. A shortcut Windows refused (another app owns it) is left out rather than
-    /// shown as if it worked.
+    /// Refresh the native menu's shortcut labels immediately before it opens.
     /// </summary>
-    private void OnTrayMenuOpened(object sender, RoutedEventArgs e)
+    private void UpdateTrayMenuHints()
     {
         var s = _settings.Current;
-        TranslateScreenItem.InputGestureText = _hotkeyLive
-            ? HotkeyText.Format(s.HotkeyModifiers, s.HotkeyKey) : "";
-        TranslateRegionItem.InputGestureText = _regionHotkeyLive
-            ? HotkeyText.Format(s.RegionHotkeyModifiers, s.RegionHotkeyKey) : "";
-        TranslateSelectionItem.InputGestureText = _selectionHotkeyLive ? "Ctrl+Shift+Y" : "快捷键未注册";
-        LookUpSelectionItem.InputGestureText = _dictionaryHotkeyLive ? "Ctrl+Shift+D" : "快捷键未注册";
+        if (_translateScreenTrayItem is not null)
+            _translateScreenTrayItem.ShortcutKeyDisplayString = _hotkeyLive
+                ? HotkeyText.Format(s.HotkeyModifiers, s.HotkeyKey) : "";
+        if (_translateRegionTrayItem is not null)
+            _translateRegionTrayItem.ShortcutKeyDisplayString = _regionHotkeyLive
+                ? HotkeyText.Format(s.RegionHotkeyModifiers, s.RegionHotkeyKey) : "";
+        if (_translateSelectionTrayItem is not null)
+            _translateSelectionTrayItem.ShortcutKeyDisplayString = _selectionHotkeyLive
+                ? "Ctrl+Shift+Y" : "快捷键未注册";
+        if (_lookupSelectionTrayItem is not null)
+            _lookupSelectionTrayItem.ShortcutKeyDisplayString = _dictionaryHotkeyLive
+                ? "Ctrl+Shift+D" : "快捷键未注册";
     }
 
     private async void OnTranslateNow(object sender, RoutedEventArgs e)
@@ -682,10 +775,10 @@ public partial class MainWindow : Window, IDisposable
             }
             if (selected is null)
             {
-                Tray.ShowBalloonTip(
+                ShowBalloonTip(
                     "WinLens",
                     "Could not read selected text. Try selecting text again, or use Ctrl+Shift+R for region OCR.",
-                    BalloonIcon.Info);
+                    System.Windows.Forms.ToolTipIcon.Info);
                 return;
             }
 
@@ -713,7 +806,7 @@ public partial class MainWindow : Window, IDisposable
         }
         catch (Exception ex)
         {
-            Tray.ShowBalloonTip("WinLens", $"Selection translation failed: {ex.Message}", BalloonIcon.Error);
+            ShowBalloonTip("WinLens", $"Selection translation failed: {ex.Message}", System.Windows.Forms.ToolTipIcon.Error);
         }
         finally
         {
@@ -762,20 +855,20 @@ public partial class MainWindow : Window, IDisposable
 
             if (selected is null || string.IsNullOrWhiteSpace(selected.Text))
             {
-                Tray.ShowBalloonTip(
+                ShowBalloonTip(
                     "WinLens",
                     "Could not read selected text. Select a word or short phrase and try Ctrl+Shift+D again.",
-                    BalloonIcon.Info);
+                    System.Windows.Forms.ToolTipIcon.Info);
                 return;
             }
 
             string term = selected.Text.Trim();
             if (term.Length > 100 || term.Any(char.IsControl))
             {
-                Tray.ShowBalloonTip(
+                ShowBalloonTip(
                     "WinLens",
                     "Dictionary lookup supports a word or short phrase (up to 100 characters).",
-                    BalloonIcon.Info);
+                    System.Windows.Forms.ToolTipIcon.Info);
                 return;
             }
 
@@ -798,7 +891,7 @@ public partial class MainWindow : Window, IDisposable
         }
         catch (Exception ex)
         {
-            Tray.ShowBalloonTip("WinLens", $"Dictionary lookup failed: {ex.Message}", BalloonIcon.Error);
+            ShowBalloonTip("WinLens", $"Dictionary lookup failed: {ex.Message}", System.Windows.Forms.ToolTipIcon.Error);
         }
         finally
         {
@@ -964,7 +1057,7 @@ public partial class MainWindow : Window, IDisposable
                 ownedBitmap.Dispose();
                 ownedBitmap = null;
                 MemoryHygiene.Trim();
-                Tray.ShowBalloonTip("WinLens", "No text found in the captured area.", BalloonIcon.Info);
+                ShowBalloonTip("WinLens", "No text found in the captured area.", System.Windows.Forms.ToolTipIcon.Info);
                 return;
             }
 
@@ -1062,11 +1155,11 @@ public partial class MainWindow : Window, IDisposable
         if (blocks.Any(b => !string.Equals(b.TranslatedText, b.OriginalText, StringComparison.Ordinal)))
             return;
 
-        Tray.ShowBalloonTip(
+        ShowBalloonTip(
             "WinLens",
             $"Nothing changed — the text may already be in {LanguageList.LabelFor(target)}, "
             + "or the translation service is unreachable.",
-            BalloonIcon.Warning);
+            System.Windows.Forms.ToolTipIcon.Warning);
     }
 
     private void OnExit(object sender, RoutedEventArgs e) => Application.Current.Shutdown();
@@ -1091,6 +1184,16 @@ public partial class MainWindow : Window, IDisposable
         _selectionPopup?.Close();
         _dictionaryPopup?.Close();
         _translator.Dispose();
-        Tray.Dispose();
+        if (_trayIcon is not null)
+        {
+            _trayIcon.Visible = false;
+            _trayIcon.ContextMenuStrip = null;
+            _trayIcon.Dispose();
+            _trayIcon = null;
+        }
+        _trayContextMenu?.Dispose();
+        _trayContextMenu = null;
+        _trayIconImage?.Dispose();
+        _trayIconImage = null;
     }
 }
