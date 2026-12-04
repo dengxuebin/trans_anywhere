@@ -37,7 +37,7 @@ public partial class MainWindow : Window, IDisposable
     private readonly SettingsService _settings = new();
     private readonly OcrService _ocr = new();
     private readonly TranslationService _translator = new();
-    private readonly UiAutomationSelectionCapture _selectionCapture = new();
+    private readonly UiAutomationSelectionCapture _selectionCapture = new(timeout: TimeSpan.FromMilliseconds(800));
     private readonly ClipboardSelectionCapture _clipboardSelectionCapture = new();
     private GlobalHotkey? _hotkey;
     private GlobalHotkey? _regionHotkey;
@@ -752,7 +752,7 @@ public partial class MainWindow : Window, IDisposable
     }
 
     private bool IsControlGestureActive() =>
-        (_controlKeyMonitor?.IsControlDown == true) ||
+        (_controlKeyMonitor?.IsStandaloneControlDown == true) ||
         DateTime.UtcNow - _lastControlTappedUtc <= TimeSpan.FromSeconds(3);
 
     private void OnGlobalLeftButtonReleased(
