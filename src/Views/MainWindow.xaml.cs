@@ -55,6 +55,7 @@ public partial class MainWindow : Window, IDisposable
     private int _sumatraPollStableCount;
     private string? _lastPublishedSumatraSelectionKey;
     private DateTime _lastSumatraPollDiagnosticUtc = DateTime.MinValue;
+    private int _lastObservedForegroundProcessId = -1;
     private bool _selectionHotkeyLive;
     private bool _dictionaryHotkeyLive;
     private string? _selectionHotkeyRegistrationError;
@@ -433,6 +434,27 @@ public partial class MainWindow : Window, IDisposable
         }
 
         int processId = GetForegroundProcessId();
+        if (processId != _lastObservedForegroundProcessId)
+        {
+            _lastObservedForegroundProcessId = processId;
+            string processName = "unknown";
+            try
+            {
+                using var foregroundProcess = Process.GetProcessById(processId);
+                processName = foregroundProcess.ProcessName;
+            }
+            catch (Exception ex) when (
+                ex is ArgumentException or InvalidOperationException or
+                System.ComponentModel.Win32Exception or UnauthorizedAccessException)
+            {
+                if (processId == 0)
+                    processName = "none";
+            }
+
+            SelectionCaptureDiagnostics.Write(
+                $"foreground changed: pid={processId}, name={processName}");
+        }
+
         if (processId == 0 || !IsSumatraPdfProcess(processId))
             return;
 
