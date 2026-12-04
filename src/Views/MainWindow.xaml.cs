@@ -426,7 +426,8 @@ public partial class MainWindow : Window, IDisposable
             // through the root event subscription. Its mouse-release fallback owns
             // dismissal for that app, so do not close a valid menu prematurely.
             if (_selectionActionPopup is not null &&
-                IsSumatraPdfProcess(_selectionActionPopup.Selection.ProcessId))
+                IsSumatraPdfProcess(_selectionActionPopup.Selection.ProcessId) &&
+                GetForegroundProcessId() == _selectionActionPopup.Selection.ProcessId)
             {
                 return;
             }
@@ -438,8 +439,13 @@ public partial class MainWindow : Window, IDisposable
         if (_selectionActionPopup is { IsVisible: true } existing &&
             existing.Selection.ProcessId == selection.ProcessId &&
             string.Equals(existing.Selection.Text, selection.Text, StringComparison.Ordinal) &&
-            existing.Selection.Bounds == selection.Bounds)
+            (existing.Selection.Bounds == selection.Bounds ||
+             IsSumatraPdfProcess(selection.ProcessId)))
         {
+            // Sumatra's clipboard fallback has no text-range geometry. We anchor the
+            // first popup at the mouse point; later hook notifications for the same
+            // selection naturally have slightly different points. Reuse the visible
+            // action bar instead of rapidly closing/recreating WPF HWNDs.
             return;
         }
 
@@ -561,7 +567,20 @@ public partial class MainWindow : Window, IDisposable
                     $"chosenSource={selected?.Source ?? "none"}");
 
                 if (selected is null || string.IsNullOrWhiteSpace(selected.Text))
+                {
+                    // A real mouse release inside Sumatra with no copyable selection
+                    // means the user clicked away from the selected text. The periodic
+                    // UIA poll cannot do this dismissal because this Sumatra build does
+                    // not expose a Document/TextPattern selection.
+                    if (_selectionActionPopup is { } currentPopup &&
+                        currentPopup.Selection.ProcessId == processId &&
+                        string.Equals(currentPopup.Selection.Source, "clipboard-copy-selection",
+                            StringComparison.Ordinal))
+                    {
+                        CloseSelectionActionPopup();
+                    }
                     continue;
+                }
 
                 if (selected.Bounds is null)
                     selected = selected with
@@ -645,8 +664,15 @@ public partial class MainWindow : Window, IDisposable
                 _sumatraPollStableCount = 0;
                 _lastPublishedSumatraSelectionKey = null;
 
+                bool keepClipboardFallbackPopup =
+                    _selectionActionPopup is { } currentPopup &&
+                    currentPopup.Selection.ProcessId == processId &&
+                    string.Equals(currentPopup.Selection.Source, "clipboard-copy-selection",
+                        StringComparison.Ordinal);
+
                 if (_selectionActionPopup is not null &&
-                    _selectionActionPopup.Selection.ProcessId == processId)
+                    _selectionActionPopup.Selection.ProcessId == processId &&
+                    !keepClipboardFallbackPopup)
                 {
                     CloseSelectionActionPopup();
                 }
