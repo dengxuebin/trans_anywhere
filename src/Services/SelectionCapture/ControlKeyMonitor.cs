@@ -38,6 +38,9 @@ public sealed class ControlKeyMonitor : IDisposable
         Volatile.Read(ref _leftControlDown) != 0 ||
         Volatile.Read(ref _rightControlDown) != 0;
 
+    public bool IsStandaloneControlDown =>
+        IsControlDown && Volatile.Read(ref _chordUsed) == 0;
+
     public ControlKeyMonitor(Dispatcher dispatcher)
     {
         _dispatcher = dispatcher ?? throw new ArgumentNullException(nameof(dispatcher));
