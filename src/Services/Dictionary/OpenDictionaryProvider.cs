@@ -241,6 +241,9 @@ public sealed class OpenDictionaryProvider
 
     private sealed class CacheEnvelope
     {
+        // System.Text.Json needs a public constructor to restore persisted cache entries.
+        public CacheEnvelope() { }
+
         public DateTimeOffset FetchedAtUtc { get; set; }
         public OpenDictionaryPayload Payload { get; set; } = new();
     }
