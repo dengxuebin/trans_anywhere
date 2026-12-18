@@ -628,12 +628,35 @@ public sealed class DictionaryLookupWindow : Window
     {
         _openDictionaryPanel.Children.Clear();
 
+        int definitionCount = result.Payload.Entries
+            .SelectMany(entry => entry.PartsOfSpeech)
+            .SelectMany(part => part.Senses)
+            .Count(sense => !string.IsNullOrWhiteSpace(sense.Definition));
+
+        if (definitionCount == 0)
+        {
+            _openDictionaryStatus.Text =
+                "Open Dictionary returned source information but no definitions. Please try again or open the source entry.";
+            var sourceLink = MakeButton("Open Wiktionary entry", 190);
+            sourceLink.Height = 32;
+            sourceLink.HorizontalAlignment = HorizontalAlignment.Left;
+            sourceLink.Click += (_, _) => OpenUrl(
+                "https://en.wiktionary.org/wiki/" +
+                Uri.EscapeDataString(_term.Replace(' ', '_')));
+            _openDictionaryPanel.Children.Add(sourceLink);
+            return;
+        }
+
+
         var payload = result.Payload;
         string cacheStatus = result.IsStale
             ? "本地缓存（离线旧数据）"
             : result.FromCache ? "本地缓存" : "在线查询";
+        string apiSource = payload.ApiVersion == "v2 compatibility fallback"
+            ? " · v2 兼容回退"
+            : " · v3 完整词条";
         _openDictionaryStatus.Text =
-            $"找到 {payload.Entries.Count} 组词条 · {cacheStatus}" +
+            $"找到 {definitionCount} 条释义 · {cacheStatus}{apiSource}" +
             (result.IsStale ? $" · 缓存日期 {result.FetchedAtUtc.ToLocalTime():yyyy-MM-dd}" : "");
 
         foreach (var entry in payload.Entries)

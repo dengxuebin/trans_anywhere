@@ -43,9 +43,92 @@ public sealed class OpenDictionaryProvider
             throw new ArgumentException("Open Dictionary lookup supports words and short phrases up to 100 characters.", nameof(word));
 
         CacheEnvelope? cached = await ReadCacheAsync(normalized, cancellationToken).ConfigureAwait(false);
-        if (cached is not null && DateTimeOffset.UtcNow - cached.FetchedAtUtc <= FreshCacheAge)
+        bool cachedHasDefinitions = cached is not null && HasDefinitions(cached.Payload);
+        if (cachedHasDefinitions &&
+            DateTimeOffset.UtcNow - cached!.FetchedAtUtc <= FreshCacheAge)
+        {
             return new OpenDictionaryLookupResult(cached.Payload, true, false, cached.FetchedAtUtc);
+        }
 
+        Exception? lastError = null;
+        OpenDictionaryPayload? v3Payload = null;
+
+        try
+        {
+            v3Payload = await FetchV3Async(normalized, cancellationToken).ConfigureAwait(false);
+            if (v3Payload is not null)
+            {
+                NormalizePayload(v3Payload);
+                if (HasDefinitions(v3Payload))
+                {
+                    var envelope = new CacheEnvelope
+                    {
+                        FetchedAtUtc = DateTimeOffset.UtcNow,
+                        Payload = v3Payload
+                    };
+                    await WriteCacheAsync(normalized, envelope, cancellationToken).ConfigureAwait(false);
+                    return new OpenDictionaryLookupResult(
+                        v3Payload, false, false, envelope.FetchedAtUtc);
+                }
+
+                lastError = new InvalidOperationException(
+                    "Open Dictionary API v3 returned source metadata but no usable definitions. Trying its v2 compatibility endpoint.");
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex) when (
+            ex is HttpRequestException or TimeoutException or JsonException or InvalidOperationException)
+        {
+            lastError = ex;
+        }
+
+        try
+        {
+            OpenDictionaryPayload? v2Payload =
+                await FetchV2Async(normalized, cancellationToken).ConfigureAwait(false);
+
+            if (v2Payload is not null && HasDefinitions(v2Payload))
+            {
+                var envelope = new CacheEnvelope
+                {
+                    FetchedAtUtc = DateTimeOffset.UtcNow,
+                    Payload = v2Payload
+                };
+                await WriteCacheAsync(normalized, envelope, cancellationToken).ConfigureAwait(false);
+                return new OpenDictionaryLookupResult(
+                    v2Payload, false, false, envelope.FetchedAtUtc);
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex) when (
+            ex is HttpRequestException or TimeoutException or JsonException or InvalidOperationException)
+        {
+            lastError = ex;
+        }
+
+        if (cachedHasDefinitions &&
+            DateTimeOffset.UtcNow - cached!.FetchedAtUtc <= StaleCacheAge)
+        {
+            return new OpenDictionaryLookupResult(cached.Payload, true, true, cached.FetchedAtUtc);
+        }
+
+        if (v3Payload is null && lastError is null)
+            return null;
+
+        throw new InvalidOperationException(
+            "Open Dictionary did not return usable definitions from either the full v3 endpoint or the v2 compatibility endpoint. Check the connection and try again.",
+            lastError);
+    }
+
+    private static async Task<OpenDictionaryPayload?> FetchV3Async(
+        string word, CancellationToken cancellationToken)
+    {
         Exception? lastError = null;
         for (int attempt = 1; attempt <= MaxAttempts; attempt++)
         {
@@ -56,7 +139,7 @@ public sealed class OpenDictionaryProvider
             try
             {
                 using var request = new HttpRequestMessage(
-                    HttpMethod.Get, ApiBase + Uri.EscapeDataString(normalized));
+                    HttpMethod.Get, ApiBase + Uri.EscapeDataString(word));
                 request.Headers.UserAgent.ParseAdd(
                     "WinLens/1.0 (+https://github.com/dengxuebin/trans_anywhere; dictionary lookup)");
                 request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
@@ -70,7 +153,7 @@ public sealed class OpenDictionaryProvider
                 if (IsTransient(response.StatusCode))
                 {
                     lastError = new HttpRequestException(
-                        $"Open Dictionary API returned HTTP {(int)response.StatusCode} ({response.ReasonPhrase}).");
+                        $"Open Dictionary API v3 returned HTTP {(int)response.StatusCode} ({response.ReasonPhrase}).");
                     if (attempt < MaxAttempts)
                     {
                         await Task.Delay(GetRetryDelay(response, attempt), cancellationToken).ConfigureAwait(false);
@@ -81,22 +164,18 @@ public sealed class OpenDictionaryProvider
 
                 if (!response.IsSuccessStatusCode)
                     throw new InvalidOperationException(
-                        $"Open Dictionary API returned HTTP {(int)response.StatusCode} ({response.ReasonPhrase}).");
+                        $"Open Dictionary API v3 returned HTTP {(int)response.StatusCode} ({response.ReasonPhrase}).");
 
                 await using var stream = await response.Content.ReadAsStreamAsync(timeout.Token).ConfigureAwait(false);
                 var payload = await JsonSerializer.DeserializeAsync<OpenDictionaryPayload>(
                     stream, JsonOptions, timeout.Token).ConfigureAwait(false);
 
-                if (payload is null || payload.Entries.Count == 0)
-                    return null;
+                if (payload is null)
+                    throw new JsonException("Open Dictionary API v3 returned an empty JSON response.");
 
-                var envelope = new CacheEnvelope
-                {
-                    FetchedAtUtc = DateTimeOffset.UtcNow,
-                    Payload = payload
-                };
-                await WriteCacheAsync(normalized, envelope, cancellationToken).ConfigureAwait(false);
-                return new OpenDictionaryLookupResult(payload, false, false, envelope.FetchedAtUtc);
+                payload.ApiVersion = "v3";
+                NormalizePayload(payload);
+                return payload;
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -105,7 +184,7 @@ public sealed class OpenDictionaryProvider
             catch (OperationCanceledException ex) when (timeout.IsCancellationRequested)
             {
                 lastError = new TimeoutException(
-                    $"Open Dictionary API did not finish responding within {RequestTimeout.TotalSeconds:0} seconds.", ex);
+                    $"Open Dictionary API v3 did not finish responding within {RequestTimeout.TotalSeconds:0} seconds.", ex);
             }
             catch (HttpRequestException ex)
             {
@@ -116,13 +195,279 @@ public sealed class OpenDictionaryProvider
                 await Task.Delay(TimeSpan.FromMilliseconds(350 * attempt), cancellationToken).ConfigureAwait(false);
         }
 
-        if (cached is not null && DateTimeOffset.UtcNow - cached.FetchedAtUtc <= StaleCacheAge)
-            return new OpenDictionaryLookupResult(cached.Payload, true, true, cached.FetchedAtUtc);
-
-        throw new InvalidOperationException(
-            "Open Dictionary API is currently unavailable. Check the internet connection, DNS, proxy or firewall, then try again.",
-            lastError);
+        throw new InvalidOperationException("Open Dictionary API v3 request failed.", lastError);
     }
+
+    private static async Task<OpenDictionaryPayload?> FetchV2Async(
+        string word, CancellationToken cancellationToken)
+    {
+        Exception? lastError = null;
+        for (int attempt = 1; attempt <= MaxAttempts; attempt++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(RequestTimeout);
+
+            try
+            {
+                string url = "https://api.opendictionary.dev/api/v2/entries/en/" +
+                             Uri.EscapeDataString(word);
+                using var request = new HttpRequestMessage(HttpMethod.Get, url);
+                request.Headers.UserAgent.ParseAdd(
+                    "WinLens/1.0 (+https://github.com/dengxuebin/trans_anywhere; dictionary lookup)");
+                request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+
+                using var response = await Http.SendAsync(
+                    request, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false);
+
+                if (response.StatusCode == HttpStatusCode.NotFound)
+                    return null;
+
+                if (IsTransient(response.StatusCode))
+                {
+                    lastError = new HttpRequestException(
+                        $"Open Dictionary API v2 returned HTTP {(int)response.StatusCode} ({response.ReasonPhrase}).");
+                    if (attempt < MaxAttempts)
+                    {
+                        await Task.Delay(GetRetryDelay(response, attempt), cancellationToken).ConfigureAwait(false);
+                        continue;
+                    }
+                    break;
+                }
+
+                if (!response.IsSuccessStatusCode)
+                    throw new InvalidOperationException(
+                        $"Open Dictionary API v2 returned HTTP {(int)response.StatusCode} ({response.ReasonPhrase}).");
+
+                await using var stream = await response.Content.ReadAsStreamAsync(timeout.Token).ConfigureAwait(false);
+                using var document = await JsonDocument.ParseAsync(
+                    stream, cancellationToken: timeout.Token).ConfigureAwait(false);
+
+                return ParseV2Payload(document.RootElement, word);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (OperationCanceledException ex) when (timeout.IsCancellationRequested)
+            {
+                lastError = new TimeoutException(
+                    $"Open Dictionary API v2 did not finish responding within {RequestTimeout.TotalSeconds:0} seconds.", ex);
+            }
+            catch (HttpRequestException ex)
+            {
+                lastError = ex;
+            }
+            catch (JsonException ex)
+            {
+                lastError = ex;
+            }
+
+            if (attempt < MaxAttempts)
+                await Task.Delay(TimeSpan.FromMilliseconds(350 * attempt), cancellationToken).ConfigureAwait(false);
+        }
+
+        throw new InvalidOperationException("Open Dictionary API v2 compatibility request failed.", lastError);
+    }
+
+    private static OpenDictionaryPayload? ParseV2Payload(JsonElement root, string requestedWord)
+    {
+        if (root.ValueKind != JsonValueKind.Array)
+            throw new JsonException("Open Dictionary API v2 returned an unexpected response shape.");
+
+        var payload = new OpenDictionaryPayload
+        {
+            Word = requestedWord,
+            ApiVersion = "v2 compatibility fallback"
+        };
+
+        foreach (var item in root.EnumerateArray())
+        {
+            var entry = new OpenDictionaryEntry { Word = ReadString(item, "word") };
+
+            string? phonetic = ReadString(item, "phonetic");
+            if (!string.IsNullOrWhiteSpace(phonetic))
+                entry.Pronunciations.Add(new OpenDictionaryPronunciation { Ipa = phonetic });
+
+            if (TryGetProperty(item, "phonetics", out var phonetics) &&
+                phonetics.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var pronunciation in phonetics.EnumerateArray())
+                {
+                    string? text = ReadString(pronunciation, "text");
+                    if (!string.IsNullOrWhiteSpace(text))
+                        entry.Pronunciations.Add(new OpenDictionaryPronunciation { Ipa = text });
+
+                    string? audioUrl = ReadString(pronunciation, "audio");
+                    if (!string.IsNullOrWhiteSpace(audioUrl))
+                    {
+                        entry.Audio.Add(new OpenDictionaryAudio
+                        {
+                            Mp3Url = audioUrl,
+                            SourceUrl = ReadString(pronunciation, "sourceUrl"),
+                            License = ReadLicense(pronunciation)
+                        });
+                    }
+                }
+            }
+
+            if (TryGetProperty(item, "meanings", out var meanings) &&
+                meanings.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var meaning in meanings.EnumerateArray())
+                {
+                    var part = new OpenDictionaryPartOfSpeech
+                    {
+                        PartOfSpeech = ReadString(meaning, "partOfSpeech"),
+                        Relations = ReadRelations(meaning)
+                    };
+
+                    if (TryGetProperty(meaning, "definitions", out var definitions) &&
+                        definitions.ValueKind == JsonValueKind.Array)
+                    {
+                        foreach (var definition in definitions.EnumerateArray())
+                        {
+                            string? text = ReadString(definition, "definition");
+                            if (string.IsNullOrWhiteSpace(text))
+                                continue;
+
+                            var sense = new OpenDictionarySense
+                            {
+                                Definition = text,
+                                Relations = ReadRelations(definition)
+                            };
+                            string? example = ReadString(definition, "example");
+                            if (!string.IsNullOrWhiteSpace(example))
+                            {
+                                sense.Examples.Add(new OpenDictionaryExample
+                                {
+                                    Text = example,
+                                    Type = "example"
+                                });
+                            }
+                            part.Senses.Add(sense);
+                        }
+                    }
+
+                    if (part.Senses.Count > 0)
+                        entry.PartsOfSpeech.Add(part);
+                }
+            }
+
+            if (entry.PartsOfSpeech.Count > 0 ||
+                entry.Pronunciations.Count > 0 ||
+                entry.Audio.Count > 0)
+                payload.Entries.Add(entry);
+
+            if (payload.License is null)
+                payload.License = ReadLicense(item);
+
+            if (TryGetProperty(item, "sourceUrls", out var sources) &&
+                sources.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var source in sources.EnumerateArray())
+                {
+                    if (source.ValueKind == JsonValueKind.String &&
+                        !string.IsNullOrWhiteSpace(source.GetString()) &&
+                        !payload.SourceUrls.Contains(source.GetString()!, StringComparer.OrdinalIgnoreCase))
+                        payload.SourceUrls.Add(source.GetString()!);
+                }
+            }
+        }
+
+        return HasDefinitions(payload) ? payload : null;
+    }
+
+    private static OpenDictionaryRelations ReadRelations(JsonElement parent) => new()
+    {
+        Synonyms = ReadRelatedWords(parent, "synonyms"),
+        Antonyms = ReadRelatedWords(parent, "antonyms")
+    };
+
+    private static List<OpenDictionaryRelatedWord> ReadRelatedWords(JsonElement parent, string property)
+    {
+        var result = new List<OpenDictionaryRelatedWord>();
+        if (!TryGetProperty(parent, property, out var values) ||
+            values.ValueKind != JsonValueKind.Array)
+            return result;
+
+        foreach (var item in values.EnumerateArray())
+        {
+            if (item.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(item.GetString()))
+                result.Add(new OpenDictionaryRelatedWord { Word = item.GetString() });
+            else if (item.ValueKind == JsonValueKind.Object)
+            {
+                string? word = ReadString(item, "word");
+                if (!string.IsNullOrWhiteSpace(word))
+                    result.Add(new OpenDictionaryRelatedWord { Word = word });
+            }
+        }
+
+        return result;
+    }
+
+    private static OpenDictionaryLicense? ReadLicense(JsonElement parent)
+    {
+        if (!TryGetProperty(parent, "license", out var license) ||
+            license.ValueKind != JsonValueKind.Object)
+            return null;
+
+        return new OpenDictionaryLicense
+        {
+            Name = ReadString(license, "name"),
+            Url = ReadString(license, "url")
+        };
+    }
+
+    private static string? ReadString(JsonElement parent, string property) =>
+        TryGetProperty(parent, property, out var value) && value.ValueKind == JsonValueKind.String
+            ? value.GetString()
+            : null;
+
+    private static bool TryGetProperty(JsonElement parent, string property, out JsonElement value)
+    {
+        if (parent.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var candidate in parent.EnumerateObject())
+            {
+                if (string.Equals(candidate.Name, property, StringComparison.OrdinalIgnoreCase))
+                {
+                    value = candidate.Value;
+                    return true;
+                }
+            }
+        }
+
+        value = default;
+        return false;
+    }
+
+    private static void NormalizePayload(OpenDictionaryPayload payload)
+    {
+        payload.Entries ??= new List<OpenDictionaryEntry>();
+        payload.SourceUrls ??= new List<string>();
+
+        foreach (var entry in payload.Entries)
+        {
+            entry.Pronunciations ??= new List<OpenDictionaryPronunciation>();
+            entry.Audio ??= new List<OpenDictionaryAudio>();
+            entry.PartsOfSpeech ??= new List<OpenDictionaryPartOfSpeech>();
+
+            foreach (var part in entry.PartsOfSpeech)
+            {
+                part.Forms ??= new List<OpenDictionaryForm>();
+                part.Senses ??= new List<OpenDictionarySense>();
+                foreach (var sense in part.Senses)
+                    sense.Examples ??= new List<OpenDictionaryExample>();
+            }
+        }
+    }
+
+    private static bool HasDefinitions(OpenDictionaryPayload? payload) =>
+        payload?.Entries?.Any(entry =>
+            entry.PartsOfSpeech?.Any(part =>
+                part.Senses?.Any(sense =>
+                    !string.IsNullOrWhiteSpace(sense.Definition)) == true) == true) == true;
 
     private static string NormalizeWord(string? word) =>
         (word ?? "").Trim().Normalize(NormalizationForm.FormC).Replace('\u2019', '\'');
@@ -213,7 +558,7 @@ public sealed class OpenDictionaryProvider
 
     private static string CacheDirectory() => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "WinLens", "DictionaryCache", "OpenDictionary");
+        "WinLens", "DictionaryCache", "OpenDictionary-v2");
 
     private static string CachePath(string word)
     {
@@ -255,6 +600,7 @@ public sealed record OpenDictionaryLookupResult(
 public sealed class OpenDictionaryPayload
 {
     public string Word { get; set; } = "";
+    public string ApiVersion { get; set; } = "v3";
     public OpenDictionaryLicense? License { get; set; }
     public List<string> SourceUrls { get; set; } = new();
     public List<OpenDictionaryEntry> Entries { get; set; } = new();

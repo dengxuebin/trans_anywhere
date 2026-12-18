@@ -33,7 +33,7 @@ Do not put both API keys into one field. The dictionary key is sent only to the 
 
 ## Open Dictionary API
 
-The **开放词典** tab uses the free, keyless Open Dictionary API v3:
+The **开放词典** tab uses the free, keyless Open Dictionary API. WinLens prefers the full v3 endpoint and automatically falls back to the simpler v2 compatibility endpoint if v3 returns source metadata but no usable definition senses:
 
 `https://api.opendictionary.dev/api/v3/entries/en/{word}`
 
@@ -41,7 +41,7 @@ It provides English definitions grouped by part of speech and sense, IPA pronunc
 
 The dictionary data comes from Wiktionary, extracted by Wiktextract and published by kaikki.org. The response includes source URLs and the content license (CC BY-SA 4.0); WinLens displays this attribution and links to the source and license. Audio files are from Wikimedia Commons and retain their own author and license metadata.
 
-Responses are cached under `%LocalAppData%\\WinLens\\DictionaryCache\\OpenDictionary`. Fresh entries are reused for seven days. If the API is unavailable, a cached result up to 30 days old may be shown with an explicit stale-cache label. The cache is capped at 500 entries and contains only dictionary lookup responses.
+Responses are cached under `%LocalAppData%\\WinLens\\DictionaryCache\\OpenDictionary-v2`. Only entries with at least one usable definition are cached; metadata-only responses are never cached. Fresh entries are reused for seven days. If the API is unavailable, a cached result up to 30 days old may be shown with an explicit stale-cache label. The cache is capped at 500 entries and contains only dictionary lookup responses.
 
 Fair-use limit: 100 requests per IP address per 10 seconds. The application sets a descriptive User-Agent and caches successful lookups.
 
