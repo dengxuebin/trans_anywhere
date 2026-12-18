@@ -20,9 +20,8 @@ using DRectangle = System.Drawing.Rectangle;
 namespace WinLens.Views;
 
 /// <summary>
-/// Dictionary popup showing the structured content supplied by Merriam-Webster's
-/// Collegiate Dictionary API, with a direct hand-off to the official Longman site.
-/// Longman content is not scraped or copied into the application.
+/// Dictionary popup with Merriam-Webster's Collegiate Dictionary / Thesaurus
+/// and the free Open Dictionary API, which publishes Wiktionary data.
 /// </summary>
 public sealed class DictionaryLookupWindow : Window
 {
@@ -41,8 +40,9 @@ public sealed class DictionaryLookupWindow : Window
     private readonly TextBlock _status;
     private readonly StackPanel _thesaurusPanel;
     private readonly TextBlock _thesaurusStatus;
-    private readonly TextBlock _longmanStatus;
-    private readonly TextBlock _longmanUrl;
+    private readonly StackPanel _openDictionaryPanel;
+    private readonly TextBlock _openDictionaryStatus;
+    private readonly OpenDictionaryProvider _openDictionaryProvider = new();
     private readonly WebView2 _merriamWebView;
     private readonly TextBox _webAddressBox;
     private readonly TextBlock _webStatus;
@@ -258,6 +258,36 @@ public sealed class DictionaryLookupWindow : Window
         };
         tabs.Items.Add(thesaurusTab);
 
+        var openDictionaryContent = new StackPanel { Margin = new Thickness(12) };
+        openDictionaryContent.Children.Add(new TextBlock
+        {
+            Text = "Open Dictionary · Wiktionary",
+            FontSize = 14,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = Brushes.White,
+            Margin = new Thickness(0, 0, 0, 8)
+        });
+
+        _openDictionaryStatus = new TextBlock
+        {
+            Text = "Looking up…",
+            Foreground = Muted,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 2, 0, 10)
+        };
+        openDictionaryContent.Children.Add(_openDictionaryStatus);
+        _openDictionaryPanel = new StackPanel();
+        openDictionaryContent.Children.Add(_openDictionaryPanel);
+
+        var openDictionaryTab = new TabItem { Header = "开放词典" };
+        openDictionaryTab.Content = new ScrollViewer
+        {
+            Content = openDictionaryContent,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
+        };
+        tabs.Items.Add(openDictionaryTab);
+
         // Direct, user-initiated browsing of the official Merriam-Webster page.
         // The page is rendered by WebView2; WinLens does not scrape or cache its content.
         var websiteLayout = new DockPanel { LastChildFill = true, Margin = new Thickness(6) };
@@ -335,57 +365,6 @@ public sealed class DictionaryLookupWindow : Window
             if (e.AddedItems.Contains(merriamWebsiteTab))
                 await EnsureMerriamWebViewAsync();
         };
-
-        var longmanContent = new StackPanel { Margin = new Thickness(18), VerticalAlignment = VerticalAlignment.Top };
-        longmanContent.Children.Add(new TextBlock
-        {
-            Text = "朗曼英语词典（Longman Dictionary of Contemporary English）",
-            FontSize = 16,
-            FontWeight = FontWeights.SemiBold,
-            Foreground = Brushes.White,
-            TextWrapping = TextWrapping.Wrap,
-            Margin = new Thickness(0, 0, 0, 10)
-        });
-        _longmanStatus = new TextBlock
-        {
-            Text = "在默认浏览器中打开 Pearson 朗曼官方在线词典的对应词条。",
-            Foreground = new SolidColorBrush(Color.FromRgb(194, 203, 217)),
-            TextWrapping = TextWrapping.Wrap,
-            Margin = new Thickness(0, 0, 0, 12)
-        };
-        longmanContent.Children.Add(_longmanStatus);
-
-        _longmanUrl = new TextBlock
-        {
-            Text = BuildLongmanUrl(),
-            Foreground = new SolidColorBrush(Color.FromRgb(128, 183, 255)),
-            TextWrapping = TextWrapping.Wrap,
-            Margin = new Thickness(0, 0, 0, 12)
-        };
-        longmanContent.Children.Add(_longmanUrl);
-
-        var openLongman = MakeButton("在浏览器中打开朗曼词条", 210);
-        openLongman.Height = 34;
-        openLongman.HorizontalAlignment = HorizontalAlignment.Left;
-        openLongman.Click += (_, _) => OpenUrl(BuildLongmanUrl());
-        longmanContent.Children.Add(openLongman);
-
-        longmanContent.Children.Add(new TextBlock
-        {
-            Text = "说明：本应用通过默认浏览器打开朗曼官网，不在 WinLens 内嵌入、抓取或复制朗曼网页内容。Pearson 的现行条款限制未经许可的框架嵌入和自动化提取；如需在应用内展示词条，需要事先取得授权。",
-            FontSize = 11,
-            Foreground = new SolidColorBrush(Color.FromRgb(158, 169, 187)),
-            TextWrapping = TextWrapping.Wrap,
-            Margin = new Thickness(0, 18, 0, 0)
-        });
-
-        var longmanTab = new TabItem { Header = "朗曼官网" };
-        longmanTab.Content = new ScrollViewer
-        {
-            Content = longmanContent,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto
-        };
-        tabs.Items.Add(longmanTab);
 
         layout.Children.Add(tabs);
         Grid.SetRow(tabs, 1);
@@ -533,9 +512,12 @@ public sealed class DictionaryLookupWindow : Window
 
     public async Task LoadEntryAsync()
     {
-        // Load the two independent reference works in parallel. A slow Dictionary
-        // response must not leave the Thesaurus tab blank (or vice versa).
-        await Task.WhenAll(LoadDictionaryAsync(), LoadThesaurusAsync());
+        // Independent providers run in parallel so a slow response from one source
+        // does not keep the other dictionary tabs empty.
+        await Task.WhenAll(
+            LoadDictionaryAsync(),
+            LoadThesaurusAsync(),
+            LoadOpenDictionaryAsync());
     }
 
     private async Task LoadDictionaryAsync()
@@ -604,6 +586,244 @@ public sealed class DictionaryLookupWindow : Window
                 "https://www.merriam-webster.com/thesaurus/" + Uri.EscapeDataString(_term));
             _thesaurusPanel.Children.Add(openOnline);
         }
+    }
+
+    private async Task LoadOpenDictionaryAsync()
+    {
+        try
+        {
+            _openDictionaryStatus.Text = "正在查询 Open Dictionary…";
+            var result = await _openDictionaryProvider.LookupAsync(_term);
+            if (result is null)
+            {
+                _openDictionaryStatus.Text = "没有找到完全匹配的词条。";
+                _openDictionaryPanel.Children.Clear();
+                var online = MakeButton("在 Wiktionary 中查看", 190);
+                online.Height = 32;
+                online.HorizontalAlignment = HorizontalAlignment.Left;
+                online.Click += (_, _) => OpenUrl(
+                    "https://en.wiktionary.org/wiki/" +
+                    Uri.EscapeDataString(_term.Replace(' ', '_')));
+                _openDictionaryPanel.Children.Add(online);
+                return;
+            }
+
+            RenderOpenDictionaryResult(result);
+        }
+        catch (Exception ex)
+        {
+            _openDictionaryStatus.Text = ex.Message;
+            _openDictionaryPanel.Children.Clear();
+            var online = MakeButton("在 Wiktionary 中查看", 190);
+            online.Height = 32;
+            online.HorizontalAlignment = HorizontalAlignment.Left;
+            online.Click += (_, _) => OpenUrl(
+                "https://en.wiktionary.org/wiki/" +
+                Uri.EscapeDataString(_term.Replace(' ', '_')));
+            _openDictionaryPanel.Children.Add(online);
+        }
+    }
+
+    private void RenderOpenDictionaryResult(OpenDictionaryLookupResult result)
+    {
+        _openDictionaryPanel.Children.Clear();
+
+        var payload = result.Payload;
+        string cacheStatus = result.IsStale
+            ? "本地缓存（离线旧数据）"
+            : result.FromCache ? "本地缓存" : "在线查询";
+        _openDictionaryStatus.Text =
+            $"找到 {payload.Entries.Count} 组词条 · {cacheStatus}" +
+            (result.IsStale ? $" · 缓存日期 {result.FetchedAtUtc.ToLocalTime():yyyy-MM-dd}" : "");
+
+        foreach (var entry in payload.Entries)
+        {
+            if (!string.IsNullOrWhiteSpace(entry.Etymology))
+                AddSimpleSection(_openDictionaryPanel, "Etymology", entry.Etymology);
+
+            if (entry.Pronunciations.Count > 0)
+            {
+                var pronunciations = entry.Pronunciations
+                    .Select(p =>
+                    {
+                        string ipa = p.Ipa ?? p.Enpr ?? "";
+                        string accent = p.Accents.Count > 0
+                            ? " [" + string.Join(", ", p.Accents) + "]"
+                            : "";
+                        string tags = p.Tags.Count > 0
+                            ? " · " + string.Join(", ", p.Tags)
+                            : "";
+                        return string.IsNullOrWhiteSpace(ipa) ? null : ipa + accent + tags;
+                    })
+                    .Where(value => !string.IsNullOrWhiteSpace(value))
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToArray();
+
+                if (pronunciations.Length > 0)
+                    AddSimpleSection(_openDictionaryPanel, "Pronunciation (IPA)", string.Join("   ", pronunciations));
+            }
+
+            if (entry.Audio.Count > 0)
+            {
+                AddSectionHeading(_openDictionaryPanel, "Audio");
+                foreach (var audio in entry.Audio)
+                {
+                    string? audioUrl = audio.Mp3Url ?? audio.OggUrl;
+                    if (!Uri.TryCreate(audioUrl, UriKind.Absolute, out var audioUri) ||
+                        (audioUri.Scheme != Uri.UriSchemeHttps && audioUri.Scheme != Uri.UriSchemeHttp))
+                        continue;
+
+                    string accent = audio.Accents.Count > 0
+                        ? string.Join(", ", audio.Accents)
+                        : audio.Tags.Count > 0 ? string.Join(", ", audio.Tags) : "Audio";
+                    var play = MakeButton("Open audio · " + accent, 160);
+                    play.HorizontalAlignment = HorizontalAlignment.Left;
+                    play.Margin = new Thickness(0, 2, 0, 3);
+                    play.Click += (_, _) => OpenUrl(audioUri.AbsoluteUri);
+                    _openDictionaryPanel.Children.Add(play);
+
+                    var attribution = string.Join(" · ", new[]
+                    {
+                        string.IsNullOrWhiteSpace(audio.Author) ? null : "Author: " + audio.Author,
+                        string.IsNullOrWhiteSpace(audio.License?.Name) ? null : "License: " + audio.License!.Name
+                    }.Where(value => value is not null));
+                    if (!string.IsNullOrWhiteSpace(attribution))
+                        _openDictionaryPanel.Children.Add(MutedText(attribution, 10));
+
+                    if (Uri.TryCreate(audio.SourceUrl, UriKind.Absolute, out var sourceUri) &&
+                        (sourceUri.Scheme == Uri.UriSchemeHttps || sourceUri.Scheme == Uri.UriSchemeHttp))
+                    {
+                        var sourceButton = MakeButton("Audio source", 100);
+                        sourceButton.HorizontalAlignment = HorizontalAlignment.Left;
+                        sourceButton.Margin = new Thickness(0, 0, 0, 4);
+                        sourceButton.Click += (_, _) => OpenUrl(sourceUri.AbsoluteUri);
+                        _openDictionaryPanel.Children.Add(sourceButton);
+                    }
+
+                    if (Uri.TryCreate(audio.License?.Url, UriKind.Absolute, out var licenseUri) &&
+                        (licenseUri.Scheme == Uri.UriSchemeHttps || licenseUri.Scheme == Uri.UriSchemeHttp))
+                    {
+                        var licenseButton = MakeButton("Audio license", 100);
+                        licenseButton.HorizontalAlignment = HorizontalAlignment.Left;
+                        licenseButton.Margin = new Thickness(0, 0, 0, 4);
+                        licenseButton.Click += (_, _) => OpenUrl(licenseUri.AbsoluteUri);
+                        _openDictionaryPanel.Children.Add(licenseButton);
+                    }
+                }
+            }
+
+            foreach (var part in entry.PartsOfSpeech)
+            {
+                AddSectionHeading(
+                    _openDictionaryPanel,
+                    string.IsNullOrWhiteSpace(part.PartOfSpeech) ? "Definition" : part.PartOfSpeech);
+
+                if (part.Forms.Count > 0)
+                {
+                    string forms = string.Join(", ", part.Forms
+                        .Where(form => !string.IsNullOrWhiteSpace(form.Form))
+                        .Select(form => form.Form +
+                            (form.Tags.Count > 0 ? " (" + string.Join(", ", form.Tags) + ")" : "")));
+                    if (!string.IsNullOrWhiteSpace(forms))
+                        AddSimpleSection(_openDictionaryPanel, "Forms", forms);
+                }
+
+                foreach (var sense in part.Senses)
+                {
+                    if (sense.ParentDefinitions.Count > 0)
+                        _openDictionaryPanel.Children.Add(MutedText(
+                            "Context: " + string.Join(" / ", sense.ParentDefinitions), 10));
+
+                    var labels = sense.Tags.Concat(sense.Topics)
+                        .Concat(string.IsNullOrWhiteSpace(sense.Qualifier)
+                            ? Array.Empty<string>()
+                            : new[] { sense.Qualifier! })
+                        .Distinct(StringComparer.OrdinalIgnoreCase)
+                        .ToArray();
+                    AddLabelLine(_openDictionaryPanel, labels);
+
+                    if (!string.IsNullOrWhiteSpace(sense.Definition))
+                        _openDictionaryPanel.Children.Add(new TextBlock
+                        {
+                            Text = "• " + sense.Definition,
+                            Foreground = MainText,
+                            FontSize = 12,
+                            TextWrapping = TextWrapping.Wrap,
+                            Margin = new Thickness(0, 2, 0, 5)
+                        });
+
+                    foreach (var example in sense.Examples)
+                    {
+                        if (!string.IsNullOrWhiteSpace(example.Text))
+                            _openDictionaryPanel.Children.Add(ExampleText(example.Text));
+                        if (!string.IsNullOrWhiteSpace(example.Translation))
+                            _openDictionaryPanel.Children.Add(MutedText("Translation: " + example.Translation, 10));
+                        if (!string.IsNullOrWhiteSpace(example.Reference))
+                            _openDictionaryPanel.Children.Add(MutedText("Reference: " + example.Reference, 10));
+                    }
+
+                    AddOpenDictionaryRelations(_openDictionaryPanel, "Synonyms", sense.Relations?.Synonyms);
+                    AddOpenDictionaryRelations(_openDictionaryPanel, "Antonyms", sense.Relations?.Antonyms);
+                    AddOpenDictionaryRelations(_openDictionaryPanel, "Related words", sense.Relations?.Related);
+                    AddOpenDictionaryRelations(_openDictionaryPanel, "Derived words", sense.Relations?.Derived);
+                }
+
+                AddOpenDictionaryRelations(_openDictionaryPanel, "Synonyms", part.Relations?.Synonyms);
+                AddOpenDictionaryRelations(_openDictionaryPanel, "Antonyms", part.Relations?.Antonyms);
+            }
+        }
+
+        if (payload.SourceUrls.Count > 0 || payload.License is not null)
+        {
+            AddSectionHeading(_openDictionaryPanel, "Source & attribution");
+            _openDictionaryPanel.Children.Add(MutedText(
+                "Dictionary data from Wiktionary, extracted by Wiktextract and published by kaikki.org.",
+                10));
+            _openDictionaryPanel.Children.Add(MutedText(
+                "Content license: " + (payload.License?.Name ?? "CC BY-SA 4.0"), 10));
+
+            if (Uri.TryCreate(payload.License?.Url ??
+                    "https://creativecommons.org/licenses/by-sa/4.0/",
+                    UriKind.Absolute, out var licenseUrl))
+            {
+                var licenseButton = MakeButton("View content license", 150);
+                licenseButton.HorizontalAlignment = HorizontalAlignment.Left;
+                licenseButton.Margin = new Thickness(0, 3, 0, 4);
+                licenseButton.Click += (_, _) => OpenUrl(licenseUrl.AbsoluteUri);
+                _openDictionaryPanel.Children.Add(licenseButton);
+            }
+
+            foreach (var source in payload.SourceUrls.Take(6))
+            {
+                if (!Uri.TryCreate(source, UriKind.Absolute, out var sourceUri) ||
+                    (sourceUri.Scheme != Uri.UriSchemeHttps && sourceUri.Scheme != Uri.UriSchemeHttp))
+                    continue;
+                var sourceButton = MakeButton("Wiktionary source", 130);
+                sourceButton.HorizontalAlignment = HorizontalAlignment.Left;
+                sourceButton.Margin = new Thickness(0, 2, 0, 2);
+                sourceButton.Click += (_, _) => OpenUrl(sourceUri.AbsoluteUri);
+                _openDictionaryPanel.Children.Add(sourceButton);
+            }
+        }
+    }
+
+    private static void AddOpenDictionaryRelations(
+        StackPanel body,
+        string heading,
+        System.Collections.Generic.IReadOnlyList<OpenDictionaryRelatedWord>? words)
+    {
+        if (words is null)
+            return;
+
+        var values = words
+            .Select(item => item.Word)
+            .Where(word => !string.IsNullOrWhiteSpace(word))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Take(30)
+            .ToArray();
+
+        if (values.Length > 0)
+            AddSimpleSection(body, heading, string.Join(", ", values!));
     }
 
     private void RenderThesaurusResult(ThesaurusLookupResponse result)
@@ -1308,12 +1528,6 @@ public sealed class DictionaryLookupWindow : Window
         TextWrapping = TextWrapping.Wrap,
         Margin = new Thickness(left, 1, 0, 4)
     };
-
-    private string BuildLongmanUrl()
-    {
-        var slug = string.Join("-", _term.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries));
-        return "https://www.ldoceonline.com/dictionary/" + Uri.EscapeDataString(slug);
-    }
 
     private static TextBlock MutedText(string text, double size) => new()
     {

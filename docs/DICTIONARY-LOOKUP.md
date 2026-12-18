@@ -4,7 +4,7 @@
 
 1. Select an English word or short phrase in an application.
 2. Press \`Ctrl+Shift+D\`, or choose **Look up selected word** from the WinLens tray menu.
-3. Switch between **韦氏词典**, **韦氏同义**, **韦氏官网**, and **朗曼官网**.
+3. Switch between **韦氏词典**, **韦氏同义**, **开放词典**, and **韦氏官网**.
 
 Dictionary lookup uses the same Windows UI Automation selection reader and clipboard fallback as selection translation.
 
@@ -29,6 +29,22 @@ WinLens supports two separate Merriam-Webster reference APIs:
 When registering an application at https://www.dictionaryapi.com/register/index, request both references. Merriam-Webster allows two API keys per developer registration. Paste each key into its matching field under **WinLens Settings → English dictionaries**. The two keys are stored independently and encrypted for the current Windows user with DPAPI.
 
 Do not put both API keys into one field. The dictionary key is sent only to the \`/collegiate/json/\` endpoint; the thesaurus key is sent only to the \`/thesaurus/json/\` endpoint.
+
+
+## Open Dictionary API
+
+The **开放词典** tab uses the free, keyless Open Dictionary API v3:
+
+`https://api.opendictionary.dev/api/v3/entries/en/{word}`
+
+It provides English definitions grouped by part of speech and sense, IPA pronunciations, accent labels, audio links with per-file author / source / license metadata, inflected forms, etymology, examples, and lexical relations. Unknown words return HTTP 404; WinLens checks the status before trying to parse the response body.
+
+The dictionary data comes from Wiktionary, extracted by Wiktextract and published by kaikki.org. The response includes source URLs and the content license (CC BY-SA 4.0); WinLens displays this attribution and links to the source and license. Audio files are from Wikimedia Commons and retain their own author and license metadata.
+
+Responses are cached under `%LocalAppData%\\WinLens\\DictionaryCache\\OpenDictionary`. Fresh entries are reused for seven days. If the API is unavailable, a cached result up to 30 days old may be shown with an explicit stale-cache label. The cache is capped at 500 entries and contains only dictionary lookup responses.
+
+Fair-use limit: 100 requests per IP address per 10 seconds. The application sets a descriptive User-Agent and caches successful lookups.
+
 
 ## Dictionary content shown
 
@@ -103,14 +119,6 @@ The lookup popup uses an opaque WPF window and the standard HWND-backed WebView2
 
 Merriam-Webster's terms permit display/print/download only for personal, non-commercial use and prohibit data mining, robots, screen scraping, and similar extraction without express written consent. Do not use the embedded site for commercial distribution or automated content collection; review the current terms before distribution: https://www.merriam-webster.com/terms-of-use. <Cite refs={["turn852336view0"]}/>
 
-## 朗曼官网（Longman）
-
-The **朗曼官网** tab provides a direct link to the selected headword in Pearson's official Longman Dictionary of Contemporary English online service:
-
-https://www.ldoceonline.com
-
-It opens in the user's default browser. It is not embedded in WebView2 because Pearson's current Acceptable Use Policy prohibits framing/enclosing any part of the Services, and prohibits automated access or extraction without prior written consent. Embedding the page in a WinLens control would conflict with that policy. Showing Longman definitions directly inside WinLens would require Pearson's prior written authorization or an authorized data feed. <Cite refs={["turn852336view1"]}/>
-
 ## Global hotkey troubleshooting
 
 WinLens is a single-instance tray application. When updating, exit the previous WinLens process from its tray menu before starting the new build. The app now detects an already-running older process and displays a message instead of launching a second copy that would fail to acquire global hotkeys. The tray-menu shortcut hint shows **快捷键未注册** when Windows rejects a registration; the startup notification includes the registration error.
@@ -127,6 +135,7 @@ For now, CI and release workflows publish Windows x64 only. ARM64 build and rele
 
 - Looks up words and short phrases (up to 100 characters).
 - Collegiate Dictionary API and Collegiate Thesaurus API use separate user-provided API keys.
-- The popup renders the structured reference data available from those APIs; it is not a pixel-for-pixel mirror of every module on Merriam-Webster's public website.
-- **朗曼官网** opens the matching official online entry in the default browser; the **韦氏官网** tab offers in-app WebView2 browsing.
+- Open Dictionary API is keyless and supplies Wiktionary-based English definitions with CC BY-SA 4.0 attribution.
+- The popup renders Merriam-Webster API data and Open Dictionary data as separate sources; it is not a pixel-for-pixel mirror of every module on Merriam-Webster's public website.
+- The **韦氏官网** tab offers in-app WebView2 browsing.
 - The dictionary hotkey is currently fixed to \`Ctrl+Shift+D\`.

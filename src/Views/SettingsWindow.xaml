@@ -367,7 +367,7 @@
                                 <TextBlock Text="Request two references when registering: Collegiate Dictionary and Collegiate Thesaurus. Each API key is stored separately and encrypted for this Windows user. Personal, non-commercial use is limited to 1,000 requests per day per reference; Merriam-Webster's logo is shown in lookup results."
                                            FontSize="11" Foreground="{DynamicResource TextSubtleBrush}"
                                            TextWrapping="Wrap" Margin="0,4,0,2"/>
-                                <TextBlock Text="Longman opens the official LDOCE online entry. In-app dictionary content requires a Pearson-authorized data feed."
+                                <TextBlock Text="Open Dictionary is a free, keyless English dictionary. Its Wiktionary-based definitions are licensed CC BY-SA 4.0; source and license links are shown in lookup results and entries are cached locally."
                                            FontSize="11" Foreground="{DynamicResource TextSubtleBrush}"
                                            TextWrapping="Wrap" Margin="0,4,0,2"/>
                             </StackPanel>
