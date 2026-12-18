@@ -125,7 +125,7 @@ OCR 始终在你的电脑上运行，截图不会离开电脑，只有识别出�
 
 ## 安装
 
-打开 [Releases](https://github.com/marco-beltrame/WinLens/releases) 页面。大多数电脑选 `WinLens.exe`，Snapdragon / ARM 设备选 `win-arm64` 文件。
+打开 [Releases](https://github.com/marco-beltrame/WinLens/releases) 页面，下载 `WinLens.exe` 或 Windows x64 独立运行包。目前只发布 Windows x64 版本。
 
 | 下载 | 大小 | 需要运行时？ |
 | --- | --- | --- |

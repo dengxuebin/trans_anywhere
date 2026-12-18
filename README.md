@@ -130,7 +130,7 @@ on **Use Google as a backup**. API keys are encrypted for your Windows account (
 ## Installation
 
 Open the [Releases](https://github.com/marco-beltrame/WinLens/releases) page. Most PCs want
-`WinLens.exe`; Snapdragon / ARM devices take the `win-arm64` files.
+`WinLens.exe`; this project currently publishes Windows x64 builds only.
 
 | Download | Size | Needs a runtime? |
 | --- | --- | --- |

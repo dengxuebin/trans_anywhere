@@ -1,7 +1,8 @@
 using System;
+using System.Diagnostics;
+using System.Threading;
 using System.IO;
 using System.Linq;
-using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Threading;
@@ -12,30 +13,58 @@ namespace WinLens;
 
 public partial class App : Application
 {
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern bool SetProcessDpiAwarenessContext(IntPtr value);
-
-    // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = -4
-    private static readonly IntPtr PerMonitorAwareV2 = new(-4);
-
     private static readonly string LogDir =
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "WinLens");
     private static readonly string CrashLog = Path.Combine(LogDir, "crash.log");
 
     private MainWindow? _main;
-
-    static App()
-    {
-        // Force per-monitor v2 DPI awareness before any HWND is created.
-        // Without this, GetSystemMetrics(SM_*VIRTUALSCREEN) and CopyFromScreen
-        // return DPI-scaled (logical) pixel counts and the overlay ends up
-        // covering only a fraction of the physical screen.
-        try { SetProcessDpiAwarenessContext(PerMonitorAwareV2); } catch { /* older OS */ }
-    }
+    private Mutex? _instanceMutex;
+    private bool _ownsInstanceMutex;
 
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+
+        // Old versions did not enforce single-instance operation. Detect an already
+        // running WinLens process before creating a second tray icon that would lose
+        // its RegisterHotKey calls to the first instance.
+        try
+        {
+            foreach (var process in Process.GetProcessesByName("WinLens"))
+            {
+                using (process)
+                {
+                    if (process.Id == Environment.ProcessId)
+                        continue;
+
+                    MessageBox.Show(
+                        "WinLens is already running (PID " + process.Id + ").\n\n" +
+                        "To use this version, right-click the existing WinLens tray icon, choose Exit, " +
+                        "then launch WinLens again.",
+                        "WinLens is already running",
+                        MessageBoxButton.OK,
+                        MessageBoxImage.Information);
+                    Shutdown();
+                    return;
+                }
+            }
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
+        {
+            // Mutex protection below still prevents a duplicate new-version instance.
+        }
+
+        _instanceMutex = new Mutex(initiallyOwned: true, name: @"Local\WinLens.SingleInstance", createdNew: out _ownsInstanceMutex);
+        if (!_ownsInstanceMutex)
+        {
+            MessageBox.Show(
+                "WinLens is already running. Exit the existing tray application before starting this copy.",
+                "WinLens is already running",
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
+            Shutdown();
+            return;
+        }
 
         // Capture every escape route so a crash leaves a trace instead of vanishing
         // silently (the app otherwise writes no log on failure).
@@ -115,6 +144,12 @@ public partial class App : Application
     protected override void OnExit(ExitEventArgs e)
     {
         _main?.Dispose();
+        if (_ownsInstanceMutex)
+        {
+            try { _instanceMutex?.ReleaseMutex(); }
+            catch (ApplicationException) { /* ownership already released */ }
+        }
+        _instanceMutex?.Dispose();
         base.OnExit(e);
     }
 }
